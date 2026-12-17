@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Dawny mark: a sun breaking the horizon with three reflections. 108dp adaptive canvas,
+     artwork kept inside the 66dp safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:pathData="M34,55 A20,20 0,0 1,74 55 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54" android:startY="35"
+                android:endX="54" android:endY="55">
+                <item android:offset="0" android:color="#FFFFC46B" />
+                <item android:offset="0.55" android:color="#FFFF8A3D" />
+                <item android:offset="1" android:color="#FFFF4D1F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M35.7,59.5h36.6a1.7,1.7 0,0 1,0 3.4h-36.6a1.7,1.7 0,0 1,0 -3.4z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="34" android:startY="61"
+                android:endX="74" android:endY="61">
+                <item android:offset="0" android:color="#FFFF8A3D" />
+                <item android:offset="1" android:color="#FFFF4D1F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M41.7,65.9h24.6a1.7,1.7 0,0 1,0 3.4h-24.6a1.7,1.7 0,0 1,0 -3.4z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="40" android:startY="67"
+                android:endX="68" android:endY="67">
+                <item android:offset="0" android:color="#B8FF8A3D" />
+                <item android:offset="1" android:color="#B8FF4D1F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M48.2,72.3h11.6a1.7,1.7 0,0 1,0 3.4h-11.6a1.7,1.7 0,0 1,0 -3.4z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="46" android:startY="74"
+                android:endX="62" android:endY="74">
+                <item android:offset="0" android:color="#73FF8A3D" />
+                <item android:offset="1" android:color="#73FF4D1F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

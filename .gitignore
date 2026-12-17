@@ -1,0 +1,17 @@
+*.iml
+.gradle/
+/local.properties
+/.idea/
+.DS_Store
+/build/
+/app/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.keystore
+*.jks
+keystore.properties
+.kotlin/
+/nymcore/target/
+# Built by nymcore/build-android.sh (or the CI workflow), not checked in.
+/app/src/main/jniLibs/

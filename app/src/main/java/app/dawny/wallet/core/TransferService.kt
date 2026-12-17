@@ -1,0 +1,201 @@
+package app.dawny.wallet.core
+
+import app.dawny.wallet.core.chain.Abi
+import app.dawny.wallet.core.chain.ChainNetwork
+import app.dawny.wallet.core.chain.JsonRpcClient
+import app.dawny.wallet.core.chain.LegacyTransaction
+import app.dawny.wallet.core.chain.RpcException
+import app.dawny.wallet.core.chain.TransactionSigner
+import app.dawny.wallet.core.crypto.Hex
+import app.dawny.wallet.core.net.friendlyNetworkMessage
+import app.dawny.wallet.data.ActivityRepository
+import app.dawny.wallet.data.PortfolioRepository
+import app.dawny.wallet.data.Token
+import app.dawny.wallet.data.TxRecord
+import app.dawny.wallet.data.TxStatus
+import app.dawny.wallet.data.WalletAccount
+import java.math.BigInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+data class TransferDraft(
+    val wallet: WalletAccount,
+    val network: ChainNetwork,
+    val token: Token,
+    val recipient: String,
+    val amount: BigInteger,
+    val viaAgent: Boolean = false,
+)
+
+data class TransferQuote(
+    val draft: TransferDraft,
+    val nonce: BigInteger,
+    val gasPrice: BigInteger,
+    val gasLimit: BigInteger,
+    val nativeBalance: BigInteger,
+) {
+    val fee: BigInteger get() = gasPrice.multiply(gasLimit)
+    val txTo: String get() = draft.token.address ?: draft.recipient
+    val txValue: BigInteger get() = if (draft.token.isNative) draft.amount else BigInteger.ZERO
+    val txData: ByteArray
+        get() = if (draft.token.isNative) ByteArray(0)
+        else Hex.decode(Abi.transfer(draft.recipient, draft.amount).removePrefix("0x"))
+}
+
+sealed interface SendPhase {
+    val quote: TransferQuote
+    data class Signing(override val quote: TransferQuote) : SendPhase
+    data class Broadcasting(override val quote: TransferQuote) : SendPhase
+    data class Pending(override val quote: TransferQuote, val hash: String) : SendPhase
+    data class Confirmed(override val quote: TransferQuote, val hash: String) : SendPhase
+    data class Failed(override val quote: TransferQuote, val message: String, val hash: String?) : SendPhase
+}
+
+/** Builds, signs and broadcasts transfers, and tracks the one in flight. */
+class TransferService(
+    private val rpc: JsonRpcClient,
+    private val walletService: WalletService,
+    private val activity: ActivityRepository,
+    private val portfolio: PortfolioRepository,
+    private val scope: CoroutineScope,
+) {
+    /** The draft being reviewed; set by the send screen or the agent. */
+    var draft: TransferDraft? = null
+    var quote: TransferQuote? = null
+
+    private val _phase = MutableStateFlow<SendPhase?>(null)
+    val phase: StateFlow<SendPhase?> = _phase.asStateFlow()
+
+    /** Largest native amount sendable after a simple transfer's fee. */
+    suspend fun maxNative(wallet: WalletAccount, network: ChainNetwork): BigInteger {
+        val balance = rpc.getBalance(network, wallet.address)
+        val fee = rpc.gasPrice(network).multiply(BigInteger.valueOf(21_000))
+        return (balance - fee).max(BigInteger.ZERO)
+    }
+
+    suspend fun quote(draft: TransferDraft): TransferQuote {
+        val network = draft.network
+        val from = draft.wallet.address
+        try {
+            val nativeBalance = rpc.getBalance(network, from)
+            val gasPrice = rpc.gasPrice(network)
+            val nonce = rpc.pendingNonce(network, from)
+
+            val gasLimit = if (draft.token.isNative) {
+                runCatching { rpc.estimateGas(network, from, draft.recipient, draft.amount, null) }
+                    .getOrDefault(BigInteger.valueOf(21_000))
+                    .max(BigInteger.valueOf(21_000))
+            } else {
+                val tokenBalance = Abi.decodeUint(rpc.ethCall(network, draft.token.address!!, Abi.balanceOf(from)))
+                if (draft.amount > tokenBalance) throw WalletException("Not enough ${draft.token.symbol} in this wallet")
+                val estimate = rpc.estimateGas(network, from, draft.token.address, BigInteger.ZERO, Abi.transfer(draft.recipient, draft.amount))
+                estimate.multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN)
+            }
+
+            val q = TransferQuote(draft, nonce, gasPrice, gasLimit, nativeBalance)
+            val needed = if (draft.token.isNative) draft.amount + q.fee else q.fee
+            if (needed > nativeBalance) {
+                throw WalletException(
+                    if (draft.token.isNative) "Not enough ${network.symbol} to cover the amount and network fee"
+                    else "Not enough ${network.symbol} to pay the network fee",
+                )
+            }
+            this.draft = draft
+            this.quote = q
+            return q
+        } catch (e: WalletException) {
+            throw e
+        } catch (e: RpcException) {
+            throw WalletException(rpcMessage(e.message))
+        } catch (e: Exception) {
+            throw WalletException(e.friendlyNetworkMessage())
+        }
+    }
+
+    /** Signs and broadcasts [quote]. Progress is published on [phase]. */
+    fun send(quote: TransferQuote) {
+        _phase.value = SendPhase.Signing(quote)
+        scope.launch {
+            val draft = quote.draft
+            var key: ByteArray? = null
+            try {
+                key = walletService.privateKeyFor(draft.wallet)
+                val signed = TransactionSigner.sign(
+                    LegacyTransaction(
+                        nonce = quote.nonce,
+                        gasPrice = quote.gasPrice,
+                        gasLimit = quote.gasLimit,
+                        to = quote.txTo,
+                        value = quote.txValue,
+                        data = quote.txData,
+                        chainId = draft.network.chainId,
+                    ),
+                    key,
+                )
+                key.fill(0)
+                key = null
+
+                _phase.value = SendPhase.Broadcasting(quote)
+                val hash = rpc.sendRawTransaction(draft.network, signed.rawHex)
+                activity.add(
+                    TxRecord(
+                        hash = hash,
+                        chainId = draft.network.chainId,
+                        from = draft.wallet.address,
+                        to = draft.recipient,
+                        tokenKey = draft.token.key,
+                        symbol = draft.token.symbol,
+                        decimals = draft.token.decimals,
+                        amountRaw = draft.amount.toString(),
+                        feeRaw = quote.fee.toString(),
+                        nonce = quote.nonce.toLong(),
+                        status = TxStatus.PENDING,
+                        createdAt = System.currentTimeMillis(),
+                        viaAgent = draft.viaAgent,
+                    ),
+                )
+                _phase.value = SendPhase.Pending(quote, hash)
+
+                val final = activity.records
+                    .map { list -> list.firstOrNull { it.hash == hash } }
+                    .first { it == null || it.status != TxStatus.PENDING }
+                _phase.value = if (final == null || final.status == TxStatus.CONFIRMED) {
+                    SendPhase.Confirmed(quote, hash)
+                } else {
+                    SendPhase.Failed(quote, final.error ?: "The transaction failed on chain", hash)
+                }
+                portfolio.refresh(draft.wallet.address, draft.network)
+            } catch (e: RpcException) {
+                _phase.value = SendPhase.Failed(quote, rpcMessage(e.message), null)
+            } catch (e: WalletException) {
+                _phase.value = SendPhase.Failed(quote, e.message ?: "Couldn't send", null)
+            } catch (e: Exception) {
+                _phase.value = SendPhase.Failed(quote, e.friendlyNetworkMessage(), null)
+            } finally {
+                key?.fill(0)
+            }
+        }
+    }
+
+    fun clear() {
+        _phase.value = null
+        draft = null
+        quote = null
+    }
+
+    private fun rpcMessage(raw: String?): String {
+        val text = raw.orEmpty().lowercase()
+        return when {
+            "insufficient funds" in text -> "Not enough balance to cover the amount and network fee"
+            "nonce too low" in text -> "A previous transaction is still settling. Try again in a moment."
+            "underpriced" in text -> "The network fee was too low. Try again."
+            "execution reverted" in text -> "The token contract rejected this transfer"
+            else -> raw?.take(140) ?: "The network rejected the transaction"
+        }
+    }
+}
