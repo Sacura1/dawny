@@ -11,7 +11,7 @@ Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The
 - Hold BNB, BEP-20 tokens and opBNB, with balances, prices, charts and history in one place.
 - Send and receive with QR codes, clear fee estimates and a review step before anything is signed.
 - Keep several wallets, created fresh or restored from a recovery phrase.
-- Use BNB Chain apps such as PancakeSwap, Venus and Lista DAO in the built-in browser.
+- Use BNB Chain apps in the built-in browser.
 - Ask the Dawny agent about your portfolio, or have it draft a transfer for you to approve.
 
 ## How Dawny keeps you private
@@ -34,7 +34,7 @@ This covers everything: balance checks, gas estimates, transactions, prices, tok
 
 ### It never quietly goes direct
 
-If the mixnet drops, Dawny waits and reconnects. Nothing is sent outside the mixnet on its own. If you need to, you can allow direct connections yourself for ten minutes; the app shows clearly while that's on and switches back by itself.
+If the mixnet drops, Dawny waits and reconnects. Nothing is sent outside the mixnet on its own.
 
 ### Your wallets can't be linked to each other
 
