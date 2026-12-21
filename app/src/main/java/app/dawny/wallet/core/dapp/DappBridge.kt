@@ -1,5 +1,6 @@
 package app.dawny.wallet.core.dapp
 
+import app.dawny.wallet.core.net.forWallet
 import app.dawny.wallet.AppContainer
 import app.dawny.wallet.core.WalletException
 import app.dawny.wallet.core.chain.ChainNetwork
@@ -34,7 +35,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /** An EIP-1193 error: 4001 rejected, 4100 unauthorized, 4200 unsupported, 4902 unknown chain. */
-class ProviderError(val code: Int, message: String) : Exception(message)
+class ProviderError(val code: Int, message: String, val data: JsonElement? = null) : Exception(message)
 
 /** Plain-language summary of what a transaction does. */
 data class CallSummary(val title: String, val detail: String?, val warning: String?)
@@ -87,17 +88,23 @@ sealed interface DappApproval {
  * every signature or transaction waits for the user to approve it with their passcode.
  */
 class DappBridge(private val container: AppContainer) {
-    private val connected = mutableSetOf<String>()
+    /**
+     * Sites the user connected, per wallet ("address origin"). A site connected to one
+     * wallet knows nothing of the others: switching wallets never hands it the new address.
+     */
+    private val connected = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    private fun key(origin: String, wallet: String) = "${wallet.lowercase()} $origin"
     private val approvalLock = Mutex()
     private var waiting: CompletableDeferred<Boolean>? = null
 
     private val _pending = MutableStateFlow<DappApproval?>(null)
     val pending: StateFlow<DappApproval?> = _pending.asStateFlow()
 
-    fun isConnected(origin: String) = origin in connected
+    fun isConnected(origin: String, wallet: String) = key(origin, wallet) in connected
 
-    fun disconnect(origin: String) {
-        connected -= origin
+    fun disconnect(origin: String, wallet: String) {
+        connected -= key(origin, wallet)
     }
 
     /** Called by the approval sheet. */
@@ -125,22 +132,51 @@ class DappBridge(private val container: AppContainer) {
         wallet: WalletAccount,
         network: ChainNetwork,
         switchNetwork: suspend (ChainNetwork) -> Unit,
+    ): JsonElement = forWallet(wallet.address) { answer(origin, mainFrame, method, params, wallet, network, switchNetwork) }
+
+    /** [handle], inside the wallet's own tunnel: the site's node queries are this wallet's traffic. */
+    private suspend fun answer(
+        origin: String,
+        mainFrame: Boolean,
+        method: String,
+        params: JsonArray,
+        wallet: WalletAccount,
+        network: ChainNetwork,
+        switchNetwork: suspend (ChainNetwork) -> Unit,
     ): JsonElement = when (method) {
         "eth_chainId" -> JsonPrimitive(BigInteger.valueOf(network.chainId).toQuantity())
         "net_version" -> JsonPrimitive(network.chainId.toString())
         "web3_clientVersion" -> JsonPrimitive("Dawny")
+        "net_listening" -> JsonPrimitive(true)
+        "eth_mining" -> JsonPrimitive(false)
+        "eth_hashrate" -> JsonPrimitive("0x0")
         "eth_accounts" -> accounts(origin, wallet)
+        "eth_coinbase" -> accounts(origin, wallet).firstOrNull() ?: JsonNull
+        // MetaMask's own housekeeping calls; answering them keeps MetaMask-first sites happy.
+        "metamask_getProviderState" -> buildJsonObject {
+            put("isUnlocked", true)
+            put("chainId", BigInteger.valueOf(network.chainId).toQuantity())
+            put("networkVersion", network.chainId.toString())
+            put("accounts", accounts(origin, wallet))
+        }
+        "metamask_sendDomainMetadata", "metamask_logWeb3ShimUsage", "wallet_registerOnboarding" -> JsonPrimitive(true)
+        // EIP-5792: no batching or sponsored gas, so sites fall back to plain transactions.
+        "wallet_getCapabilities" -> buildJsonObject {}
+        "wallet_sendCalls", "wallet_getCallsStatus", "wallet_showCallsStatus" ->
+            throw ProviderError(4200, "Dawny sends one transaction at a time")
+        "eth_subscribe", "eth_unsubscribe" ->
+            throw ProviderError(4200, "Subscriptions aren't available; the page can poll instead")
         "eth_requestAccounts" -> {
             connect(origin, mainFrame, wallet, network)
             accounts(origin, wallet)
         }
         "wallet_requestPermissions" -> {
             connect(origin, mainFrame, wallet, network)
-            permissions(origin)
+            permissions(origin, wallet)
         }
-        "wallet_getPermissions" -> permissions(origin)
+        "wallet_getPermissions" -> permissions(origin, wallet)
         "wallet_revokePermissions" -> {
-            connected -= origin
+            connected -= key(origin, wallet.address)
             JsonNull
         }
         "wallet_switchEthereumChain", "wallet_addEthereumChain" -> {
@@ -152,7 +188,7 @@ class DappBridge(private val container: AppContainer) {
             JsonNull
         }
         "wallet_watchAsset" -> {
-            requireConnected(origin)
+            requireConnected(origin, wallet)
             val address = params.firstOrNull()?.jsonObject?.get("options")?.jsonObject?.get("address")?.jsonPrimitive?.contentOrNull
                 ?: (params.firstOrNull() as? JsonObject)?.get("options")?.jsonObject?.get("address")?.jsonPrimitive?.contentOrNull
                 ?: throw ProviderError(-32602, "Missing token address")
@@ -170,27 +206,28 @@ class DappBridge(private val container: AppContainer) {
         in READ_METHODS -> try {
             container.rpc.call(network, method, params)
         } catch (e: RpcException) {
-            throw ProviderError(-32603, e.message ?: "RPC error")
+            // Keep the node's code and revert data: dApps decode them to explain the failure.
+            throw ProviderError(e.code ?: -32603, e.message ?: "RPC error", e.data)
         }
         else -> throw ProviderError(4200, "Dawny doesn't support $method")
     }
 
     private fun accounts(origin: String, wallet: WalletAccount): JsonArray =
-        if (origin in connected) buildJsonArray { add(JsonPrimitive(wallet.address.lowercase())) } else JsonArray(emptyList())
+        if (key(origin, wallet.address) in connected) buildJsonArray { add(JsonPrimitive(wallet.address.lowercase())) } else JsonArray(emptyList())
 
-    private fun permissions(origin: String): JsonArray =
-        if (origin in connected) buildJsonArray { add(buildJsonObject { put("parentCapability", "eth_accounts") }) }
+    private fun permissions(origin: String, wallet: WalletAccount): JsonArray =
+        if (key(origin, wallet.address) in connected) buildJsonArray { add(buildJsonObject { put("parentCapability", "eth_accounts") }) }
         else JsonArray(emptyList())
 
     private suspend fun connect(origin: String, mainFrame: Boolean, wallet: WalletAccount, network: ChainNetwork) {
-        if (origin in connected) return
+        if (key(origin, wallet.address) in connected) return
         if (!mainFrame) throw ProviderError(4100, "Embedded frames can't connect to Dawny")
         if (!ask(DappApproval.Connect(origin, wallet, network))) throw ProviderError(4001, "The user rejected the request")
-        connected += origin
+        connected += key(origin, wallet.address)
     }
 
-    private fun requireConnected(origin: String) {
-        if (origin !in connected) throw ProviderError(4100, "Connect to Dawny first")
+    private fun requireConnected(origin: String, wallet: WalletAccount) {
+        if (key(origin, wallet.address) !in connected) throw ProviderError(4100, "Connect to Dawny first")
     }
 
     private fun checkSigner(requested: String?, wallet: WalletAccount) {
@@ -200,7 +237,7 @@ class DappBridge(private val container: AppContainer) {
     }
 
     private suspend fun personalSign(origin: String, mainFrame: Boolean, params: JsonArray, wallet: WalletAccount): JsonElement {
-        requireConnected(origin)
+        requireConnected(origin, wallet)
         if (!mainFrame) throw ProviderError(4100, "Embedded frames can't request signatures")
         val values = params.mapNotNull { it.jsonPrimitive.contentOrNull }
         // Sites disagree on the order of [message, address]; take whichever is our address.
@@ -221,7 +258,7 @@ class DappBridge(private val container: AppContainer) {
         wallet: WalletAccount,
         network: ChainNetwork,
     ): JsonElement {
-        requireConnected(origin)
+        requireConnected(origin, wallet)
         if (!mainFrame) throw ProviderError(4100, "Embedded frames can't request signatures")
         checkSigner(params.getOrNull(0)?.jsonPrimitive?.contentOrNull, wallet)
         val raw = params.getOrNull(1) ?: throw ProviderError(-32602, "Missing typed data")
@@ -256,7 +293,7 @@ class DappBridge(private val container: AppContainer) {
         wallet: WalletAccount,
         network: ChainNetwork,
     ): JsonElement {
-        requireConnected(origin)
+        requireConnected(origin, wallet)
         if (!mainFrame) throw ProviderError(4100, "Embedded frames can't send transactions")
         val request = params.firstOrNull()?.jsonObject ?: throw ProviderError(-32602, "Missing transaction")
         fun field(name: String) = request[name]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -392,6 +429,13 @@ class DappBridge(private val container: AppContainer) {
             "eth_getBlockByNumber", "eth_getBlockByHash", "eth_getCode", "eth_getLogs", "eth_getStorageAt",
             "eth_getTransactionByHash", "eth_getTransactionCount", "eth_getTransactionReceipt",
             "eth_feeHistory", "eth_maxPriorityFeePerGas", "eth_syncing", "eth_getBlockTransactionCountByNumber",
+            "eth_getBlockTransactionCountByHash", "eth_getTransactionByBlockHashAndIndex",
+            "eth_getTransactionByBlockNumberAndIndex", "eth_getUncleCountByBlockHash", "eth_getUncleCountByBlockNumber",
+            "eth_getBlockReceipts", "eth_getProof", "eth_createAccessList", "eth_blobBaseFee", "eth_protocolVersion",
+            "eth_newFilter", "eth_newBlockFilter", "eth_newPendingTransactionFilter", "eth_getFilterChanges",
+            "eth_getFilterLogs", "eth_uninstallFilter", "net_peerCount",
+            // Already signed elsewhere; Dawny only relays it, the same as any node would.
+            "eth_sendRawTransaction",
         )
     }
 }

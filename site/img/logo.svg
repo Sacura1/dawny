@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="32 33 44 44" role="img" aria-label="Dawny">
+  <defs>
+    <linearGradient id="sun" x1="54" y1="35" x2="54" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC46B"/><stop offset=".55" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF4D1F"/>
+    </linearGradient>
+    <linearGradient id="bar" x1="34" y1="0" x2="74" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A3D"/><stop offset="1" stop-color="#FF4D1F"/>
+    </linearGradient>
+  </defs>
+  <path d="M34,55 A20,20 0,0 1,74 55 Z" fill="url(#sun)"/>
+  <path d="M35.7,59.5h36.6a1.7,1.7 0,0 1,0 3.4h-36.6a1.7,1.7 0,0 1,0 -3.4z" fill="url(#bar)"/>
+  <path d="M41.7,65.9h24.6a1.7,1.7 0,0 1,0 3.4h-24.6a1.7,1.7 0,0 1,0 -3.4z" fill="url(#bar)" opacity=".72"/>
+  <path d="M48.2,72.3h11.6a1.7,1.7 0,0 1,0 3.4h-11.6a1.7,1.7 0,0 1,0 -3.4z" fill="url(#bar)" opacity=".45"/>
+</svg>

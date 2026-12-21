@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dawny-agent",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-01",
+  // No request logs: the service keeps no record of who asked what.
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "QUOTA", "class_name": "Quota" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
+  "vars": {
+    "MODEL": "claude-haiku-5-5",
+    // Free messages per install per day (UTC), and for everyone together.
+    "DAILY_MESSAGES": "30",
+    "GLOBAL_DAILY_MESSAGES": "20000",
+    // Work an install does once to get a token: about a second on a phone.
+    "POW_BITS": "20"
+  }
+  // Secrets, set with `wrangler secret put`: ANTHROPIC_API_KEY, TOKEN_SECRET
+}

@@ -1,0 +1,11 @@
+{
+  // The public website, served as static files. Deploy from this folder:
+  //   ../backend/node_modules/.bin/wrangler deploy
+  "name": "dawny",
+  "compatibility_date": "2025-11-01",
+  "assets": { "directory": "." },
+  "routes": [
+    { "pattern": "dawnywallet.com", "custom_domain": true },
+    { "pattern": "www.dawnywallet.com", "custom_domain": true }
+  ]
+}

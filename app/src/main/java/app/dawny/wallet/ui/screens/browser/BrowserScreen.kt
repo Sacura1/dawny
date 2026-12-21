@@ -1,34 +1,48 @@
 package app.dawny.wallet.ui.screens.browser
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
+import app.dawny.wallet.R
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,19 +52,25 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,11 +79,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -103,10 +130,15 @@ import app.dawny.wallet.ui.components.ScreenPadding
 import app.dawny.wallet.ui.components.ToastKind
 import app.dawny.wallet.ui.components.VSpace
 import app.dawny.wallet.ui.components.WalletAvatar
+import app.dawny.wallet.ui.components.pressScale
 import app.dawny.wallet.ui.screens.lock.ConfirmPinScreen
 import app.dawny.wallet.ui.theme.Dawny
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -118,20 +150,44 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
-private data class Featured(val name: String, val blurb: String, val url: String, val tint: Color)
+/**
+ * A site on the start page. [icon] is the site's own icon, shipped with the app so the
+ * start page loads nothing; the first letter on [tint] stands in if there is none.
+ */
+/** Longest the loading line waits for a finished page to draw something. */
+private const val PAINT_WAIT_MS = 15_000L
+
+/**
+ * True once the page has drawn real content (text, an image, an SVG or a canvas) and is
+ * no longer parsing: the browser's own first-contentful-paint mark.
+ */
+private const val PAINTED_JS = """(function(){try{
+if(document.readyState==='loading')return false;
+return performance.getEntriesByType('paint').some(function(p){return p.name==='first-contentful-paint';});
+}catch(e){return true;}})()"""
+
+private data class Featured(
+    val name: String,
+    val kind: String,
+    val url: String,
+    val tint: Color,
+    @DrawableRes val icon: Int? = null,
+)
 
 private val featured = listOf(
-    Featured("PancakeSwap", "Swap, earn and provide liquidity", "https://pancakeswap.finance", Color(0xFF1FC7D4)),
-    Featured("Venus", "Lend and borrow on BNB Chain", "https://app.venus.io", Color(0xFFF5B93A)),
-    Featured("Lista DAO", "Liquid staking and lisUSD", "https://lista.org", Color(0xFFE8C27A)),
-    Featured("opBNB Bridge", "Move BNB between BSC and opBNB", "https://opbnb-bridge.bnbchain.org", Color(0xFFF0B90B)),
-    Featured("BscScan", "Explore blocks, tokens and contracts", "https://bscscan.com", Color(0xFF9AA4B2)),
+    Featured("PancakeSwap", "Exchange", "https://pancake.xyz", Color(0xFF1FC7D4), R.drawable.dapp_pancakeswap),
+    Featured("Venus", "Lending", "https://app.venus.io", Color(0xFFF5B93A), R.drawable.dapp_venus),
+    Featured("Lista DAO", "Staking", "https://lista.org", Color(0xFFE8C27A), R.drawable.dapp_lista),
+    Featured("opBNB Bridge", "Bridge", "https://opbnb-bridge.bnbchain.org", Color(0xFFF0B90B), R.drawable.dapp_opbnb),
+    Featured("BscScan", "Explorer", "https://bscscan.com", Color(0xFF9AA4B2), R.drawable.dapp_bscscan),
 )
 
 /**
- * In-app browser with an injected EIP-1193 provider (also announced through EIP-6963).
- * Page traffic goes through the mixnet via the native core's local proxy when the tunnel is
- * up; the dApp's chain reads always go through Dawny's own gateway.
+ * The Browser tab: an in-app browser with an injected EIP-1193 provider (also announced
+ * through EIP-6963). Page traffic goes through the mixnet via the native core's local
+ * proxy; the dApp's chain reads always go through Dawny's own gateway. The tab stays
+ * composed while hidden so the page survives tab switches; [active] says whether it's
+ * on screen.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -139,8 +195,7 @@ fun BrowserScreen(
     container: AppContainer,
     wallet: WalletAccount,
     network: ChainNetwork,
-    initialUrl: String?,
-    onBack: () -> Unit,
+    active: Boolean,
 ) {
     val c = Dawny.colors
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -148,40 +203,76 @@ fun BrowserScreen(
     val toast = LocalToast.current
     val bridge = container.dapps
     val mixnet by container.mixnet.status.collectAsStateWithLifecycle()
-    val strict by container.settings.strictPrivacy.collectAsStateWithLifecycle(initialValue = false)
+    val directUntil by container.net.directUntil.collectAsStateWithLifecycle()
     val pending by bridge.pending.collectAsStateWithLifecycle()
 
-    var address by remember { mutableStateOf(initialUrl.orEmpty()) }
-    var page by remember { mutableStateOf(initialUrl) }
-    var title by remember { mutableStateOf<String?>(null) }
+    var address by remember { mutableStateOf("") }
+    var page by remember { mutableStateOf<String?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
+    var loading by remember { mutableStateOf(false) }
+    var failure by remember { mutableStateOf<String?>(null) }
+    // Set when the current navigation failed, so a finished error page doesn't clear [failure].
+    var navFailed by remember { mutableStateOf(false) }
+    var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
+    var paintJob by remember { mutableStateOf<Job?>(null) }
     var routed by remember { mutableStateOf(false) }
+    // True while the WebView's proxy is Dawny's mixnet proxy. While the tunnel is down that
+    // proxy holds connections for a short while, then refuses them: nothing leaks direct.
+    var armed by remember { mutableStateOf(false) }
+    var directActive by remember { mutableStateOf(false) }
+    var connections by remember { mutableIntStateOf(0) }
     val proxySupported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }
-    val blocked = strict && !routed
+    // Pages wait for the mixnet like everything else, unless the user opened a direct window.
+    val blocked = !routed && !directActive
+    // An open page rides out a mixnet reconnect instead of being torn down and reloaded,
+    // which would throw away whatever the site was doing (a wallet connect, say).
+    val reconnecting = blocked && armed && webView != null
+    val showPage = page != null && (!blocked || reconnecting)
     val currentWallet by rememberUpdatedState(wallet)
     val currentNetwork by rememberUpdatedState(network)
     val replies = remember { ConcurrentHashMap<String, JavaScriptReplyProxy>() }
     val seenHosts = remember { ConcurrentHashMap.newKeySet<String>() }
+    val siteOrigin = page?.let { origin(address.ifEmpty { it }) }
+    val siteConnected = remember(siteOrigin, connections, pending) { siteOrigin != null && bridge.isConnected(siteOrigin, wallet.address) }
 
-    // Page traffic through the mixnet: point every WebView at the core's CONNECT proxy.
-    LaunchedEffect(mixnet.state, proxySupported) {
+    LaunchedEffect(directUntil) {
+        val left = directUntil - System.currentTimeMillis()
+        directActive = left > 0
+        if (left > 0) {
+            delay(left)
+            directActive = false
+        }
+    }
+
+    // Page traffic through the mixnet: point every WebView at the core's CONNECT proxy. It
+    // stays pointed there while the mixnet reconnects; only the user's direct window lifts it.
+    LaunchedEffect(mixnet.state, proxySupported, directActive) {
         if (!proxySupported) {
             routed = false
+            armed = false
             return@LaunchedEffect
         }
         val executor = ContextCompat.getMainExecutor(context)
-        if (mixnet.state == MixnetState.CONNECTED) {
+        val connected = mixnet.state == MixnetState.CONNECTED
+        if (connected || !directActive) {
             val port = withContext(Dispatchers.IO) { runCatching { NymNative.startProxy() }.getOrDefault(0) }
             if (port > 0) {
+                if (!connected) routed = false
                 ProxyController.getInstance().setProxyOverride(
                     ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").build(),
                     executor,
-                ) { routed = true }
+                ) {
+                    armed = true
+                    routed = connected
+                }
                 return@LaunchedEffect
             }
         }
-        ProxyController.getInstance().clearProxyOverride(executor) { routed = false }
+        routed = false
+        armed = false
+        ProxyController.getInstance().clearProxyOverride(executor) {}
     }
 
     // Tell connected pages when the account or network changes.
@@ -189,88 +280,141 @@ fun BrowserScreen(
         replies.forEach { (origin, reply) ->
             runCatching {
                 reply.postMessage(event("chainChanged", "\"0x${network.chainId.toString(16)}\""))
-                if (bridge.isConnected(origin)) reply.postMessage(event("accountsChanged", "[\"${wallet.address.lowercase()}\"]"))
+                if (bridge.isConnected(origin, wallet.address)) reply.postMessage(event("accountsChanged", "[\"${wallet.address.lowercase()}\"]"))
             }
         }
     }
 
-    val goBack: () -> Unit = {
-        val view = webView
-        when {
-            view != null && view.canGoBack() -> view.goBack()
-            page != null -> {
-                page = null
-                title = null
-                address = ""
+    /**
+     * WebView only reports a page as started once its first bytes arrive, which through the
+     * mixnet can take seconds. Every navigation we start or allow marks loading right away.
+     */
+    fun startLoading() {
+        paintJob?.cancel()
+        loading = true
+        progress = 0f
+        navFailed = false
+    }
+
+    /**
+     * A page reports itself finished once its files are in, but many dApps then spend
+     * seconds building the screen in script. Keep the line up until something is drawn.
+     */
+    fun finishWhenPainted(view: WebView) {
+        if (!loading || paintJob?.isActive == true) return
+        paintJob = scope.launch {
+            val until = System.currentTimeMillis() + PAINT_WAIT_MS
+            while (System.currentTimeMillis() < until) {
+                val painted = suspendCancellableCoroutine { cont ->
+                    view.evaluateJavascript(PAINTED_JS) { result -> if (cont.isActive) cont.resume(result == "true") }
+                }
+                if (painted) break
+                delay(250)
             }
-            else -> onBack()
+            loading = false
         }
     }
-    BackHandler(onBack = goBack)
+
+    fun home() {
+        paintJob?.cancel()
+        webView?.stopLoading()
+        page = null
+        address = ""
+        loading = false
+        failure = null
+    }
+
+    fun goBack() {
+        val view = webView
+        if (view != null && view.canGoBack()) {
+            startLoading()
+            view.goBack()
+        } else {
+            home()
+        }
+    }
+
+    BackHandler(enabled = active && page != null) { goBack() }
 
     fun open(input: String) {
         val url = normalize(input)
         if (url == null) {
-            toast.show("Enter a web address, like pancakeswap.finance", ToastKind.Info)
+            toast.show("Enter a site address, like pancake.xyz", ToastKind.Info)
             return
         }
         address = url
+        failure = null
+        startLoading()
         val view = webView
         if (page != null && view != null) view.loadUrl(url) else page = url
+    }
+
+    // Pages other screens ask for, such as the privacy policy from Settings.
+    // Taken only once this browser is the one on screen, so a copy composed while the app
+    // is switching screens can't use it up.
+    val requested by container.browserRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(requested, active) {
+        val url = requested ?: return@LaunchedEffect
+        if (!active) return@LaunchedEffect
+        container.browserRequest.value = null
+        open(url)
     }
 
     Column(
         Modifier
             .fillMaxSize()
             .background(c.background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
             .imePadding(),
     ) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconCircleButton(
-                if (page == null) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
-                if (page == null) "Close browser" else "Back",
-                onClick = { if (page == null) onBack() else goBack() },
-            )
-            HSpace(8.dp)
-            AddressBar(
-                value = address,
-                secure = page?.startsWith("https://") == true,
-                onChange = { address = it },
-                onGo = { open(address) },
-                modifier = Modifier.weight(1f),
-            )
-            if (page != null) {
-                HSpace(8.dp)
-                IconCircleButton(Icons.Rounded.Refresh, "Reload", onClick = { webView?.reload() })
-            }
-        }
-        RouteStrip(routed = routed, blocked = blocked, proxySupported = proxySupported, connectedAccount = page?.let { origin(it) }?.takeIf { bridge.isConnected(it) }, wallet = wallet, network = network)
-        AnimatedVisibility(page != null && progress in 0.01f..0.99f) {
-            LinearProgressIndicator(
-                progress = { progress },
-                color = c.brand,
-                trackColor = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(2.dp),
-            )
-        }
+        // The bar and the line are drawn after the page (zIndex), so a WebView repaint can't cover them.
+        TopBar(
+            modifier = Modifier.zIndex(1f),
+            address = address,
+            open = page != null,
+            routed = routed,
+            connectedWallet = if (siteConnected) wallet else null,
+            canGoBack = canGoBack,
+            canGoForward = canGoForward,
+            onBack = { goBack() },
+            onGo = { open(it) },
+            onForward = {
+                startLoading()
+                webView?.goForward()
+            },
+            onReload = {
+                startLoading()
+                webView?.reload()
+            },
+            onHome = { home() },
+            onCopy = {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Link", address))
+                toast.show("Link copied", ToastKind.Success)
+            },
+            onDisconnect = {
+                siteOrigin?.let { bridge.disconnect(it, wallet.address) }
+                connections++
+                toast.show("Disconnected", ToastKind.Info)
+                webView?.reload()
+            },
+        )
+        // Waiting for the mixnet counts as loading too: the line sweeps until the page starts arriving.
+        LoadingLine(
+            modifier = Modifier.zIndex(1f),
+            visible = page != null && (blocked || loading),
+            progress = if (blocked && !reconnecting) 0f else progress.coerceAtMost(0.9f),
+        )
 
         Box(Modifier.weight(1f)) {
             when {
-                page == null -> StartPage(onOpen = { open(it) })
-                blocked -> BlockedPanel()
+                page == null -> StartPage(routed = routed, onOpen = { open(it) })
+                !showPage -> BlockedPanel(proxySupported)
                 else -> AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            // First, before anything can load: this wallet's own cookies and storage.
+                            BrowserProfiles.attach(this, ctx, currentWallet.id)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.allowFileAccess = false
@@ -279,6 +423,11 @@ fun BrowserScreen(
                             settings.setSupportMultipleWindows(false)
                             settings.javaScriptCanOpenWindowsAutomatically = false
                             settings.setGeolocationEnabled(false)
+                            // MetaMask's SDK (behind the "MetaMask" button on RainbowKit, Web3Modal and
+                            // many other dApps) only uses the wallet in the page when it sees MetaMask's
+                            // in-app browser; otherwise it deep-links to the MetaMask app. This marker,
+                            // with the ReactNativeWebView stub in the provider script, makes it use Dawny.
+                            settings.userAgentString = WebSettings.getDefaultUserAgent(ctx) + " $IN_APP_BROWSER_UA"
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             setBackgroundColor(android.graphics.Color.BLACK)
 
@@ -313,12 +462,13 @@ fun BrowserScreen(
                                                     toast.show("Switched to ${target.displayName} for this site", ToastKind.Info)
                                                 },
                                             )
+                                            connections++
                                             buildJsonObject {
                                                 put("id", id)
                                                 put("result", result)
                                             }
                                         } catch (e: ProviderError) {
-                                            errorReply(id, e.code, e.message)
+                                            errorReply(id, e.code, e.message, e.data)
                                         } catch (e: Exception) {
                                             errorReply(id, -32603, e.message ?: "Internal error")
                                         }
@@ -329,26 +479,58 @@ fun BrowserScreen(
 
                             webViewClient = object : WebViewClient() {
                                 override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
-                                    address = url
+                                    if (!navFailed) address = url
+                                    paintJob?.cancel()
+                                    loading = true
                                     seenHosts.clear()
+                                }
+
+                                override fun onPageCommitVisible(view: WebView, url: String) {
+                                    if (!navFailed) failure = null
+                                }
+
+                                override fun onPageFinished(view: WebView, url: String) {
+                                    if (navFailed) loading = false else finishWhenPainted(view)
+                                    if (!navFailed) failure = null
+                                }
+
+                                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                                    address = url
+                                    canGoBack = view.canGoBack()
+                                    canGoForward = view.canGoForward()
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    if (request.isForMainFrame) {
+                                        navFailed = true
+                                        paintJob?.cancel()
+                                        loading = false
+                                        failure = friendlyError(error.description?.toString())
+                                    }
                                 }
 
                                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                                     val scheme = request.url.scheme?.lowercase()
                                     // Keep pages on the web; refuse intents, files and app links.
-                                    return scheme != "https" && scheme != "http"
+                                    val refuse = scheme != "https" && scheme != "http"
+                                    if (!refuse && request.isForMainFrame) startLoading()
+                                    return refuse
                                 }
 
                                 override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                                     val host = request.url.host ?: return null
-                                    if (strict && !routed) {
+                                    // Trackers never leave the phone: no data for them, and less load on the tunnel.
+                                    if (isTracker(host)) return blockedTracker()
+                                    // With the proxy armed, requests wait in it for the tunnel (and fail
+                                    // closed there), so a reconnect doesn't break half-loaded pages.
+                                    if (!armed && !container.net.directAllowed()) {
                                         return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
                                     }
                                     if (seenHosts.add(host)) {
                                         container.ledger.record(
                                             LedgerEntry(
                                                 container.ledger.nextId(), System.currentTimeMillis(), host, Purpose.DAPP,
-                                                if (routed) Route.MIXNET else Route.DIRECT, request.method ?: "GET",
+                                                if (armed) Route.MIXNET else Route.DIRECT, request.method ?: "GET",
                                                 0, 0, 0, true, null,
                                             ),
                                         )
@@ -358,11 +540,9 @@ fun BrowserScreen(
                             }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView, newProgress: Int) {
+                                    if (routed && newProgress > (progress * 100).toInt()) container.mixnet.noteTraffic()
                                     progress = newProgress / 100f
-                                }
-
-                                override fun onReceivedTitle(view: WebView, value: String?) {
-                                    title = value
+                                    if (newProgress >= 100 && !navFailed) finishWhenPainted(view)
                                 }
                             }
                             webView = this
@@ -376,6 +556,16 @@ fun BrowserScreen(
                     },
                 )
             }
+            if (reconnecting) ReconnectingPill(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+            failure?.let { reason ->
+                if (showPage) {
+                    // Stays up while retrying, so the old error page never shows through.
+                    PageError(reason, retrying = loading, onRetry = {
+                        startLoading()
+                        webView?.reload()
+                    })
+                }
+            }
         }
     }
 
@@ -387,151 +577,411 @@ fun BrowserScreen(
         view.tag = WebViewCompat.addDocumentStartJavaScript(view, providerScript(network.chainId), setOf("*"))
     }
 
-    pending?.let { approval -> ApprovalSheet(container, approval, onResult = bridge::resolve) }
+    if (active) pending?.let { approval -> ApprovalSheet(container, approval, onResult = bridge::resolve) }
 }
 
+/** Back, the address, and a menu with the rest. */
 @Composable
-private fun AddressBar(
-    value: String,
-    secure: Boolean,
-    onChange: (String) -> Unit,
-    onGo: () -> Unit,
+private fun TopBar(
+    modifier: Modifier,
+    address: String,
+    open: Boolean,
+    routed: Boolean,
+    connectedWallet: WalletAccount?,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    onBack: () -> Unit,
+    onGo: (String) -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onHome: () -> Unit,
+    onCopy: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .background(Dawny.colors.background)
+            .height(60.dp)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (open) {
+            IconCircleButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back", onClick = onBack)
+            HSpace(6.dp)
+        }
+        AddressField(
+            address = address,
+            open = open,
+            routed = routed,
+            connectedWallet = connectedWallet,
+            onGo = onGo,
+            modifier = Modifier.weight(1f),
+        )
+        if (open) {
+            HSpace(6.dp)
+            Box {
+                IconCircleButton(Icons.Rounded.MoreVert, "More", onClick = { menu = true })
+                PageMenu(
+                    expanded = menu,
+                    onDismiss = { menu = false },
+                    canGoBack = canGoBack,
+                    canGoForward = canGoForward,
+                    connected = connectedWallet != null,
+                    onBack = onBack,
+                    onForward = onForward,
+                    onReload = onReload,
+                    onHome = onHome,
+                    onCopy = onCopy,
+                    onDisconnect = onDisconnect,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shows the site's host while browsing; tap to edit the full address. The shield is green
+ * when the page loads through the mixnet.
+ */
+@Composable
+private fun AddressField(
+    address: String,
+    open: Boolean,
+    routed: Boolean,
+    connectedWallet: WalletAccount?,
+    onGo: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = Dawny.colors
+    val focus = LocalFocusManager.current
+    var editing by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue("")) }
     val shape = CircleShape
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Row(
         modifier
-            .heightIn(min = 44.dp)
+            .height(44.dp)
             .clip(shape)
             .background(c.surface)
-            .border(1.dp, c.border, shape)
-            .padding(horizontal = 14.dp),
+            .border(1.dp, if (editing) c.borderStrong else c.border, shape)
+            .padding(start = 14.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            if (secure) Icons.Rounded.Lock else Icons.Rounded.Public,
+            if (open && !editing) Icons.Rounded.Lock else Icons.Rounded.Shield,
             null,
-            tint = if (secure) c.success else c.textTertiary,
-            modifier = Modifier.size(16.dp),
+            tint = if (routed) c.success else c.textTertiary,
+            modifier = Modifier.size(15.dp),
         )
         HSpace(8.dp)
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            if (value.isEmpty()) Text("Search or enter a dApp address", style = Dawny.type.bodySmall, color = c.textTertiary)
+            if (!editing && field.text.isEmpty()) {
+                Text(
+                    if (open) displayHost(address) else "Enter a site address",
+                    style = Dawny.type.bodySmall,
+                    color = if (open) c.textPrimary else c.textTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             BasicTextField(
-                value = value,
-                onValueChange = onChange,
+                value = field,
+                onValueChange = { field = it },
                 singleLine = true,
                 textStyle = Dawny.type.bodySmall.copy(color = c.textPrimary),
                 cursorBrush = SolidColor(c.brand),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                 keyboardActions = KeyboardActions(onGo = {
+                    val text = field.text
                     focus.clearFocus()
-                    onGo()
+                    onGo(text)
                 }),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { state ->
+                        if (state.isFocused && !editing) {
+                            // Start with the whole address selected, ready to replace.
+                            val text = if (open) address else ""
+                            field = TextFieldValue(text, TextRange(0, text.length))
+                        }
+                        if (!state.isFocused) field = TextFieldValue("")
+                        editing = state.isFocused
+                    },
+            )
+        }
+        if (connectedWallet != null && !editing) {
+            HSpace(6.dp)
+            WalletAvatar(connectedWallet.name, connectedWallet.address, size = 24.dp)
+        }
+        if (editing && field.text.isNotEmpty()) {
+            Icon(
+                Icons.Rounded.Close,
+                "Clear",
+                tint = c.textTertiary,
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .clickable { field = TextFieldValue("") }
+                    .padding(7.dp),
             )
         }
     }
 }
 
 @Composable
-private fun RouteStrip(
-    routed: Boolean,
-    blocked: Boolean,
-    proxySupported: Boolean,
-    connectedAccount: String?,
-    wallet: WalletAccount,
-    network: ChainNetwork,
+private fun PageMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    connected: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onHome: () -> Unit,
+    onCopy: () -> Unit,
+    onDisconnect: () -> Unit,
 ) {
     val c = Dawny.colors
-    val (label, color) = when {
-        routed -> "Pages load through the Nym mixnet" to c.success
-        blocked -> "Strict mode: pages are blocked until the mixnet connects" to c.error
-        !proxySupported -> "Pages load directly on this phone; wallet calls use the mixnet" to c.warning
-        else -> "Pages load directly until the mixnet connects" to c.warning
+    fun run(action: () -> Unit) {
+        onDismiss()
+        action()
     }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = ScreenPadding, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = c.surfaceRaised,
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, c.border),
+        modifier = Modifier.width(232.dp),
     ) {
-        Icon(Icons.Rounded.Shield, null, tint = color, modifier = Modifier.size(14.dp))
-        HSpace(6.dp)
-        Text(label, style = Dawny.type.caption, color = c.textSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (connectedAccount != null) {
-            HSpace(8.dp)
-            WalletAvatar(wallet.name, wallet.address, size = 18.dp)
-            HSpace(4.dp)
-            Text(network.shortName, style = Dawny.type.caption, color = c.textSecondary)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+        ) {
+            MenuIcon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", enabled = canGoBack) { run(onBack) }
+            MenuIcon(Icons.AutoMirrored.Rounded.ArrowForward, "Forward", enabled = canGoForward) { run(onForward) }
+            MenuIcon(Icons.Rounded.Refresh, "Reload", enabled = true) { run(onReload) }
         }
+        Hairline(Modifier.padding(vertical = 4.dp))
+        MenuRow(Icons.Rounded.Home, "Home") { run(onHome) }
+        MenuRow(Icons.Rounded.ContentCopy, "Copy link") { run(onCopy) }
+        if (connected) MenuRow(Icons.Rounded.LinkOff, "Disconnect wallet", tint = c.error) { run(onDisconnect) }
     }
-    VSpace(4.dp)
 }
 
 @Composable
-private fun StartPage(onOpen: (String) -> Unit) {
+private fun MenuIcon(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    val c = Dawny.colors
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, label, tint = if (enabled) c.textPrimary else c.textTertiary.copy(alpha = 0.5f), modifier = Modifier.size(22.dp))
+    }
+}
+
+@Composable
+private fun MenuRow(icon: ImageVector, label: String, tint: Color = Dawny.colors.textPrimary, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = if (tint == Dawny.colors.textPrimary) Dawny.colors.textSecondary else tint, modifier = Modifier.size(20.dp))
+        HSpace(14.dp)
+        Text(label, style = Dawny.type.label, color = tint)
+    }
+}
+
+@Composable
+private fun Sweep(width: androidx.compose.ui.unit.Dp, color: Color) {
+    val sweep = rememberInfiniteTransition(label = "sweep")
+    val offset by sweep.animateFloat(
+        initialValue = -0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing)),
+        label = "offset",
+    )
+    Box(
+        Modifier
+            .offset { androidx.compose.ui.unit.IntOffset((width * offset).roundToPx(), 0) }
+            .width(width * 0.35f)
+            .height(2.dp)
+            .background(color),
+    )
+}
+
+/**
+ * A thin line under the address, like other browsers: it sweeps while the page hasn't
+ * started arriving (the mixnet can take a few seconds), then fills with the real progress.
+ */
+@Composable
+private fun LoadingLine(modifier: Modifier, visible: Boolean, progress: Float) {
+    val c = Dawny.colors
+    val shown by animateFloatAsState(if (visible) progress.coerceAtLeast(0.08f) else 1f, tween(240), label = "progress")
+    val fade by animateFloatAsState(if (visible) 1f else 0f, tween(if (visible) 120 else 420), label = "fade")
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .height(2.dp),
+    ) {
+        if (fade > 0f) {
+            if (visible && progress < 0.12f) {
+                // Its own composable, so the endless sweep only runs while it is on screen.
+                Sweep(maxWidth, c.brand.copy(alpha = fade))
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxWidth(shown)
+                        .height(2.dp)
+                        .background(c.brand.copy(alpha = fade)),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartPage(routed: Boolean, onOpen: (String) -> Unit) {
     val c = Dawny.colors
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = ScreenPadding),
+            .padding(horizontal = 16.dp),
     ) {
-        VSpace(12.dp)
-        Text("dApps", style = Dawny.type.headline, color = c.textPrimary)
-        VSpace(4.dp)
-        Text(
-            "Use BNB Chain apps with your Dawny wallet. Sites only see your address after you connect, and every signature asks for your passcode.",
-            style = Dawny.type.bodySmall,
-            color = c.textSecondary,
-        )
         VSpace(20.dp)
-        DawnyCard(padding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 4.dp)) {
-            featured.forEachIndexed { i, app ->
-                if (i > 0) Hairline(Modifier.padding(start = 56.dp))
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            role = Role.Button,
-                        ) { onOpen(app.url) }
-                        .padding(vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(
-                        Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(app.tint.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(app.name.take(1), style = Dawny.type.titleSmall, color = app.tint)
-                    }
-                    HSpace(14.dp)
-                    Column(Modifier.weight(1f)) {
-                        Text(app.name, style = Dawny.type.bodyStrong, color = c.textPrimary)
-                        Text(app.blurb, style = Dawny.type.caption, color = c.textSecondary)
-                    }
-                    Text(Uri.parse(app.url).host.orEmpty(), style = Dawny.type.caption, color = c.textTertiary)
-                }
+        Text("POPULAR ON BNB CHAIN", style = Dawny.type.overline, color = c.textTertiary, modifier = Modifier.padding(start = 4.dp))
+        VSpace(12.dp)
+        featured.chunked(3).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                row.forEach { app -> AppTile(app, Modifier.weight(1f)) { onOpen(app.url) } }
+                repeat(3 - row.size) { Box(Modifier.weight(1f)) }
             }
+            VSpace(10.dp)
         }
-        VSpace(16.dp)
-        Notice(
-            text = "Only connect to sites you trust. Dawny shows what each transaction does before you approve it, and blocks blind signing.",
-            kind = ToastKind.Info,
-        )
+        VSpace(14.dp)
+        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.Shield, null, tint = if (routed) c.success else c.textTertiary, modifier = Modifier.size(14.dp))
+            HSpace(6.dp)
+            Text(
+                if (routed) "Sites load through the Nym mixnet" else "Sites load once the Nym mixnet connects",
+                style = Dawny.type.caption,
+                color = c.textTertiary,
+            )
+        }
         VSpace(24.dp)
     }
 }
 
 @Composable
-private fun BlockedPanel() {
+private fun AppTile(app: Featured, modifier: Modifier, onClick: () -> Unit) {
+    val c = Dawny.colors
+    val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier
+            .pressScale(interaction, 0.96f)
+            .clip(shape)
+            .background(c.surface)
+            .border(1.dp, c.border, shape)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(vertical = 16.dp, horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        if (app.icon != null) {
+            Image(
+                painter = painterResource(app.icon),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp)),
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(13.dp))
+                    .background(app.tint.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(app.name.take(1), style = Dawny.type.titleSmall, color = app.tint)
+            }
+        }
+        VSpace(10.dp)
+        Text(app.name, style = Dawny.type.label, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(app.kind, style = Dawny.type.caption, color = c.textTertiary, maxLines = 1)
+    }
+}
+
+@Composable
+private fun BlockedPanel(proxySupported: Boolean) {
+    CenteredNote(
+        icon = Icons.Rounded.Shield,
+        title = if (proxySupported) "Waiting for the mixnet" else "Update your WebView",
+        body = if (proxySupported) {
+            "The page opens as soon as Nym connects."
+        } else {
+            "This phone's WebView can't load pages through the mixnet. Update Android System WebView from the Play Store."
+        },
+    )
+}
+
+@Composable
+private fun ReconnectingPill(modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .background(Dawny.colors.surfaceRaised, RoundedCornerShape(50))
+            .border(1.dp, Dawny.colors.border, RoundedCornerShape(50))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(14.dp),
+            strokeWidth = 2.dp,
+            color = Dawny.colors.brand,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text("Reconnecting to the mixnet", style = Dawny.type.bodySmall, color = Dawny.colors.textPrimary)
+    }
+}
+
+@Composable
+private fun PageError(reason: String, retrying: Boolean, onRetry: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Dawny.colors.background),
+    ) {
+        CenteredNote(
+            icon = Icons.Rounded.WarningAmber,
+            title = "Couldn't open this page",
+            body = reason,
+            action = "Try again",
+            busy = retrying,
+            onAction = onRetry,
+        )
+    }
+}
+
+@Composable
+private fun CenteredNote(
+    icon: ImageVector,
+    title: String,
+    body: String,
+    action: String? = null,
+    busy: Boolean = false,
+    onAction: () -> Unit = {},
+) {
     val c = Dawny.colors
     Column(
         Modifier
@@ -540,18 +990,37 @@ private fun BlockedPanel() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Rounded.Shield, null, tint = c.error, modifier = Modifier.size(40.dp))
+        Icon(icon, null, tint = c.textSecondary, modifier = Modifier.size(32.dp))
         VSpace(14.dp)
-        Text("Waiting for the mixnet", style = Dawny.type.titleSmall, color = c.textPrimary)
+        Text(title, style = Dawny.type.titleSmall, color = c.textPrimary)
         VSpace(6.dp)
-        Text(
-            "Strict privacy mode is on, so pages won't load until the Nym mixnet is connected. Check the Privacy tab.",
-            style = Dawny.type.bodySmall,
-            color = c.textSecondary,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        Text(body, style = Dawny.type.bodySmall, color = c.textSecondary, textAlign = TextAlign.Center)
+        if (action != null) {
+            VSpace(18.dp)
+            DawnyButton(action, onClick = { if (!busy) onAction() }, kind = ButtonKind.Secondary, loading = busy)
+        }
+        VSpace(48.dp)
     }
 }
+
+/** Chromium's error codes, in words. */
+private fun friendlyError(description: String?): String {
+    val code = description.orEmpty().removePrefix("net::")
+    return when (code) {
+        "ERR_TIMED_OUT", "ERR_CONNECTION_TIMED_OUT" -> "The site took too long to answer through the mixnet."
+        "ERR_NAME_NOT_RESOLVED", "ERR_NAME_RESOLUTION_FAILED" -> "No site was found at that address."
+        "ERR_PROXY_CONNECTION_FAILED", "ERR_TUNNEL_CONNECTION_FAILED" -> "The mixnet connection dropped. Try again in a moment."
+        "ERR_INTERNET_DISCONNECTED" -> "You're offline."
+        "ERR_CONNECTION_REFUSED", "ERR_CONNECTION_RESET", "ERR_CONNECTION_CLOSED", "ERR_EMPTY_RESPONSE" ->
+            "The site closed the connection."
+        "ERR_CERT_COMMON_NAME_INVALID", "ERR_CERT_DATE_INVALID", "ERR_CERT_AUTHORITY_INVALID", "ERR_SSL_PROTOCOL_ERROR" ->
+            "The site's security certificate isn't valid."
+        else -> "The site didn't answer."
+    }
+}
+
+/** "app.venus.io" for "https://app.venus.io/#/core-pool": what most people need to see. */
+private fun displayHost(url: String): String = Uri.parse(url).host?.removePrefix("www.") ?: url
 
 @Composable
 private fun ApprovalSheet(container: AppContainer, approval: DappApproval, onResult: (Boolean) -> Unit) {
@@ -709,17 +1178,59 @@ private fun normalize(input: String): String? {
     return if ('.' in host) withScheme else null
 }
 
+/** Analytics and ad hosts that dApps load; blocked in the in-app browser. */
+/** Ends the user agent, like MetaMask's in-app browser does; see where it is set. */
+private const val IN_APP_BROWSER_UA = "MetaMaskMobile"
+
+private val trackerDomains = setOf(
+    "google-analytics.com", "googletagmanager.com", "analytics.google.com", "doubleclick.net",
+    "googlesyndication.com", "googleadservices.com", "posthog.com", "i.posthog.com", "segment.io",
+    "segment.com", "mixpanel.com", "amplitude.com", "hotjar.com", "hotjar.io", "fullstory.com",
+    "datadoghq.com", "datadoghq.eu", "browser-intake-datadoghq.com", "sentry.io", "ingest.sentry.io",
+    "clarity.ms", "facebook.net", "connect.facebook.net", "intercom.io", "heapanalytics.com",
+    "mouseflow.com", "smartlook.com", "logrocket.io", "lr-ingest.io", "plausible.io",
+    "matomo.cloud", "bugsnag.com", "newrelic.com", "nr-data.net", "rudderstack.com",
+    "sentry-cdn.com", "cloudflareinsights.com", "pulse.walletconnect.org", "pulse.walletconnect.com",
+    "analytics.tiktok.com", "ads-twitter.com", "analytics.twitter.com", "bat.bing.com",
+    "snap.licdn.com", "px.ads.linkedin.com", "alb.reddit.com",
+)
+
+internal fun isTracker(host: String): Boolean {
+    val h = host.lowercase().trimEnd('.')
+    if (h.startsWith("browser-intake-") && h.contains("datadoghq")) return true
+    var dot = -1
+    do {
+        if (h.substring(dot + 1) in trackerDomains) return true
+        dot = h.indexOf('.', dot + 1)
+    } while (dot >= 0)
+    return false
+}
+
+/** An empty answer that scripts accept quietly, so a blocked tracker doesn't break the page. */
+private fun blockedTracker() = WebResourceResponse(
+    "text/plain", "utf-8", 204, "No Content",
+    // Answer the CORS preflight too, so the page treats the call as done instead of retrying it.
+    mapOf(
+        "Access-Control-Allow-Origin" to "*",
+        "Access-Control-Allow-Headers" to "*",
+        "Access-Control-Allow-Methods" to "GET, POST, OPTIONS",
+        "Cache-Control" to "no-store",
+    ),
+    "".byteInputStream(),
+)
+
 private fun origin(url: String): String? = Uri.parse(url).let { u -> u.host?.let { "${u.scheme}://$it" } }
 
 private fun event(name: String, json: String) = """{"event":"$name","data":$json}"""
 
-private fun errorReply(id: String, code: Int, message: String?) = buildJsonObject {
+private fun errorReply(id: String, code: Int, message: String?, data: kotlinx.serialization.json.JsonElement? = null) = buildJsonObject {
     put("id", id)
     put(
         "error",
         buildJsonObject {
             put("code", code)
             put("message", message ?: "Request failed")
+            if (data != null) put("data", data)
         },
     )
 }
@@ -732,6 +1243,14 @@ private fun providerScript(chainId: Long): String {
   if (window.ethereum && window.ethereum.isDawny) return;
   var bridge = window.DawnyBridge;
   if (!bridge) return;
+  // MetaMask's SDK treats a page as its in-app browser only when this object exists (and the
+  // user agent ends with MetaMaskMobile); it then talks to window.ethereum, which is Dawny.
+  if (!window.ReactNativeWebView) {
+    Object.defineProperty(window, 'ReactNativeWebView', {
+      value: Object.freeze({ postMessage: function () {} }),
+      configurable: true, enumerable: false, writable: false
+    });
+  }
   var nextId = 0, pending = {}, listeners = {};
   function emit(name, data) { (listeners[name] || []).slice().forEach(function (f) { try { f(data); } catch (e) {} }); }
   bridge.onmessage = function (e) {
@@ -743,7 +1262,10 @@ private fun providerScript(chainId: Long): String {
       return;
     }
     var p = pending[m.id]; if (!p) return; delete pending[m.id];
-    if (m.error) { var err = new Error(m.error.message); err.code = m.error.code; p.reject(err); }
+    if (m.error) {
+      var err = new Error(m.error.message); err.code = m.error.code; err.data = m.error.data;
+      p.reject(err);
+    }
     else {
       if (p.method === 'eth_requestAccounts' || p.method === 'eth_accounts') {
         var before = provider.selectedAddress;
@@ -755,6 +1277,8 @@ private fun providerScript(chainId: Long): String {
   };
   var provider = {
     isDawny: true,
+    // Many dApps only offer "MetaMask" or "Injected"; other wallets set this flag too.
+    isMetaMask: true,
     chainId: '$chainHex',
     networkVersion: '$chainId',
     selectedAddress: null,
@@ -762,10 +1286,12 @@ private fun providerScript(chainId: Long): String {
     isConnected: function () { return true; },
     request: function (args) {
       if (!args || typeof args.method !== 'string') return Promise.reject(new Error('Invalid request'));
+      // EIP-1193 allows params as an object (wallet_watchAsset does this); the wallet reads a list.
+      var params = args.params == null ? [] : (Array.isArray(args.params) ? args.params : [args.params]);
       return new Promise(function (resolve, reject) {
         var id = String(++nextId);
         pending[id] = { resolve: resolve, reject: reject, method: args.method };
-        bridge.postMessage(JSON.stringify({ id: id, method: args.method, params: args.params || [] }));
+        bridge.postMessage(JSON.stringify({ id: id, method: args.method, params: params }));
       });
     },
     enable: function () { return provider.request({ method: 'eth_requestAccounts' }); },
@@ -785,7 +1311,14 @@ private fun providerScript(chainId: Long): String {
     off: function (name, f) { return provider.removeListener(name, f); },
     removeAllListeners: function (name) { if (name) delete listeners[name]; else listeners = {}; return provider; }
   };
-  Object.defineProperty(window, 'ethereum', { value: provider, writable: false, configurable: false });
+  // Readable like any injected wallet. A page that assigns window.ethereum (some bundles do)
+  // gets no error, which would crash it, but can't swap Dawny out either.
+  Object.defineProperty(window, 'ethereum', {
+    get: function () { return provider; },
+    set: function () {},
+    configurable: true,
+    enumerable: true
+  });
   var info = Object.freeze({
     uuid: '4f1c3f2e-6c7d-4a7e-9a8b-0d4a1e5d7c21',
     name: 'Dawny',
@@ -796,6 +1329,7 @@ private fun providerScript(chainId: Long): String {
   window.addEventListener('eip6963:requestProvider', announce);
   announce();
   window.dispatchEvent(new Event('ethereum#initialized'));
+  setTimeout(function () { emit('connect', { chainId: provider.chainId }); }, 0);
 })();
 """.trimIndent()
 }

@@ -15,3 +15,6 @@ keystore.properties
 /nymcore/target/
 # Built by nymcore/build-android.sh (or the CI workflow), not checked in.
 /app/src/main/jniLibs/
+
+# Cloudflare Wrangler local state
+.wrangler/

@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Delete your data · Dawny</title>
+  <meta name="description" content="How to delete your Dawny data, and how to ask us to delete anything we hold.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">Dawny</a>
+      <nav class="nav-links">
+        <a href="./#features">Features</a>
+        <a href="privacy.html">Privacy policy</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="doc">
+    <div class="wrap">
+      <div class="kicker">Your data</div>
+      <h1>Delete your data</h1>
+      <p class="updated">Dawny has no accounts, so almost everything is on your phone and in your hands.</p>
+
+      <h2>Delete what's on your phone</h2>
+      <ol class="steps">
+        <li><b>One wallet:</b> open Dawny, go to Settings, then Wallets, and tap Remove next to the wallet. Its encrypted keys, cached balances and history are deleted from the phone.</li>
+        <li><b>Everything:</b> uninstall Dawny, or go to Android Settings, Apps, Dawny, Storage, and tap Clear storage. This deletes all wallets, chats, history and settings.</li>
+        <li><b>Before you do either:</b> make sure your recovery phrase is written down. Your funds stay on the blockchain, and the phrase is the only way to get back to them.</li>
+      </ol>
+
+      <h2>Data on our servers</h2>
+      <p>We keep no account, profile, email address or wallet address for you. Our agent service keeps only an anonymous daily message count, which can't be linked to you and is cleared every day. Agent conversations aren't stored unless you report a reply. See the <a href="privacy.html">privacy policy</a> for the full picture.</p>
+      <p>Transactions you sent are recorded on the public blockchain. Nobody, including us, can delete them.</p>
+
+      <h2>Send us a request</h2>
+      <p>To ask us to delete data, or to ask any privacy question, send the form below. We'll reply to the email address you give, within 30 days. We use the details only to answer you and delete the request within 90 days.</p>
+
+      <form id="request-form" class="form" novalidate>
+        <div class="field">
+          <label>What do you need?</label>
+          <div class="choices">
+            <label class="choice"><input type="radio" name="kind" value="deletion" checked><span><b>Delete my data</b><small>Remove anything you hold about me</small></span></label>
+            <label class="choice"><input type="radio" name="kind" value="question"><span><b>A privacy question</b><small>Access, correction or anything else</small></span></label>
+          </div>
+        </div>
+        <div class="field">
+          <label for="contact">Your email <span class="hint">(so we can reply)</span></label>
+          <input id="contact" name="contact" type="email" autocomplete="email" required maxlength="200" placeholder="you@example.com">
+        </div>
+        <div class="field">
+          <label for="wallet">Wallet address <span class="hint">(optional)</span></label>
+          <input id="wallet" name="wallet" type="text" inputmode="text" autocomplete="off" spellcheck="false" maxlength="42" placeholder="0x...">
+        </div>
+        <div class="field">
+          <label for="details">Details <span class="hint">(optional)</span></label>
+          <textarea id="details" name="details" maxlength="2000" placeholder="Anything that helps us handle your request"></textarea>
+        </div>
+        <div class="trap" aria-hidden="true">
+          <label for="website">Leave this empty</label>
+          <input id="website" name="website" type="text" tabindex="-1" autocomplete="off">
+        </div>
+        <p style="margin:0;font-size:14px;color:var(--text-3)">Never put your recovery phrase or private key in this form. We will never ask for them.</p>
+        <div><button class="btn btn-primary" type="submit">Send request</button></div>
+        <div class="status" role="status" aria-live="polite"></div>
+      </form>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="img/logo.svg" alt="">Dawny</a>
+        <p>A private, self-custody wallet for BNB Chain, routed through the Nym mixnet.</p>
+      </div>
+      <div class="foot-links">
+        <div>
+          <h4>Product</h4>
+          <a href="./#features">Features</a>
+          <a href="./#how">How it works</a>
+          <a href="./#faq">FAQ</a>
+        </div>
+        <div>
+          <h4>Legal</h4>
+          <a href="privacy.html">Privacy policy</a>
+          <a href="terms.html">Terms of Service</a>
+          <a href="delete.html">Delete your data</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+  <script src="site.js" defer></script>
+</body>
+</html>

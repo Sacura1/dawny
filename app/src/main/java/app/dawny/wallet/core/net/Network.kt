@@ -9,6 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
@@ -82,6 +83,11 @@ class HttpRequest(
     val body: ByteArray? = null,
     val headers: Map<String, String> = emptyMap(),
     val timeoutMs: Int = 15_000,
+    /**
+     * How long to wait inside the mixnet, in place of the usual generous allowance; for
+     * probes that should give up quickly so a dead exit can be replaced.
+     */
+    val mixnetTimeoutMs: Int? = null,
 )
 
 class HttpResponse(val code: Int, val body: ByteArray) {
@@ -91,7 +97,7 @@ class HttpResponse(val code: Int, val body: ByteArray) {
 
 /** Thrown when privacy mode forbids a request that cannot go through the mixnet. */
 class BlockedByPrivacyModeException :
-    IOException("Blocked: strict privacy mode is on and the mixnet isn't connected")
+    IOException("Waiting for the mixnet: Dawny doesn't send requests outside it")
 
 /** One way of carrying an HTTP request off the device. */
 interface Transport {
@@ -141,26 +147,42 @@ class NetworkClient(
 
     private var mixnetTransport: Transport? = null
 
-    private val _strict = MutableStateFlow(false)
-    val strict: StateFlow<Boolean> = _strict.asStateFlow()
+    /** The wallet the open (or opening) tunnel belongs to; "" when it serves none yet. */
+    private val _tunnelWallet = MutableStateFlow("")
 
-    fun setStrict(enabled: Boolean) {
-        _strict.value = enabled
+    /**
+     * Dawny never falls back to a direct connection on its own. The only way out is a short
+     * window the user opens on purpose while the mixnet is down; it closes itself when the
+     * time is up or the tunnel comes back. Zero means no window is open.
+     */
+    private val _directUntil = MutableStateFlow(0L)
+    val directUntil: StateFlow<Long> = _directUntil.asStateFlow()
+
+    fun setDirectUntil(until: Long) {
+        _directUntil.value = until
     }
 
+    fun directAllowed(): Boolean = System.currentTimeMillis() < _directUntil.value
+
     /** Called by the mixnet controller whenever the tunnel comes up or goes away. */
-    fun attachMixnet(transport: Transport?, state: MixnetState) {
+    fun attachMixnet(transport: Transport?, state: MixnetState, wallet: String) {
         mixnetTransport = transport
+        _tunnelWallet.value = wallet
         _mixnet.value = state
     }
 
     /**
      * While the tunnel is still being built, requests wait for it instead of quietly going
-     * direct, so nothing leaks during start-up.
+     * direct, so nothing leaks during start-up. A wallet's request also waits while the
+     * tunnel is being switched over to that wallet.
      */
-    private suspend fun routeWhenReady(): Route {
-        if (_mixnet.value == MixnetState.CONNECTING) {
-            withTimeoutOrNull(CONNECT_WAIT_MS) { _mixnet.first { it != MixnetState.CONNECTING } }
+    private suspend fun routeWhenReady(wallet: String): Route {
+        fun ready(state: MixnetState, owner: String) =
+            state != MixnetState.CONNECTING && (wallet.isEmpty() || state != MixnetState.CONNECTED || owner == wallet)
+        if (!ready(_mixnet.value, _tunnelWallet.value) && !directAllowed()) {
+            withTimeoutOrNull(CONNECT_WAIT_MS) {
+                combine(_mixnet, _tunnelWallet) { state, owner -> ready(state, owner) }.first { it }
+            }
         }
         return currentRoute()
     }
@@ -168,19 +190,27 @@ class NetworkClient(
     /** The route the next request would take. */
     fun currentRoute(): Route = when {
         _mixnet.value == MixnetState.CONNECTED && mixnetTransport != null -> Route.MIXNET
-        _strict.value -> Route.BLOCKED
-        else -> Route.DIRECT
+        directAllowed() -> Route.DIRECT
+        else -> Route.BLOCKED
     }
 
     suspend fun execute(request: HttpRequest): HttpResponse {
-        val route = routeWhenReady()
+        val wallet = currentWalletLabel()
+        val route = routeWhenReady(wallet)
         val host = runCatching { URI(request.url).host }.getOrNull() ?: "unknown"
         val started = System.currentTimeMillis()
         val id = ledger.nextId()
 
+        if (route == Route.MIXNET && wallet.isNotEmpty() && _tunnelWallet.value != wallet) {
+            ledger.record(
+                LedgerEntry(id, started, host, request.purpose, Route.BLOCKED, request.method, 0, 0, 0, false, "Held: another wallet's route is open"),
+            )
+            throw OtherWalletRouteException()
+        }
+
         if (route == Route.BLOCKED) {
             ledger.record(
-                LedgerEntry(id, started, host, request.purpose, route, request.method, 0, 0, 0, false, "Blocked by strict mode"),
+                LedgerEntry(id, started, host, request.purpose, route, request.method, 0, 0, 0, false, "Blocked: the mixnet isn't connected"),
             )
             throw BlockedByPrivacyModeException()
         }
@@ -203,7 +233,8 @@ class NetworkClient(
         val transport = mixnetTransport.takeIf { _mixnet.value == MixnetState.CONNECTED }
             ?: throw IOException("The mixnet isn't connected")
         val host = runCatching { URI(url).host }.getOrNull() ?: "unknown"
-        return send(transport, HttpRequest(url, Purpose.LEAK_TEST, timeoutMs = 20_000), Route.MIXNET, host, System.currentTimeMillis(), ledger.nextId())
+        val request = HttpRequest(url, Purpose.LEAK_TEST, timeoutMs = PROBE_MIXNET_MS, mixnetTimeoutMs = PROBE_MIXNET_MS)
+        return send(transport, request, Route.MIXNET, host, System.currentTimeMillis(), ledger.nextId())
     }
 
     private suspend fun send(
@@ -238,6 +269,8 @@ class NetworkClient(
     }
 
     private companion object {
+        /** A healthy route answers the leak test's probe in a few seconds. */
+        const val PROBE_MIXNET_MS = 20_000
         const val CONNECT_WAIT_MS = 60_000L
     }
 
@@ -264,7 +297,7 @@ class NetworkClient(
 
 /** Short, human error for network failures, suitable for a toast or inline notice. */
 fun Throwable.friendlyNetworkMessage(): String = when (this) {
-    is BlockedByPrivacyModeException -> "Strict privacy mode is on and the mixnet isn't connected yet"
+    is BlockedByPrivacyModeException -> "The mixnet isn't connected yet"
     is MixnetException -> message ?: "The mixnet request failed"
     is java.net.UnknownHostException -> "No internet connection"
     is java.net.SocketTimeoutException -> "The network took too long to respond"

@@ -1,5 +1,7 @@
 package app.dawny.wallet.core
 
+import app.dawny.wallet.core.net.forWallet
+import app.dawny.wallet.core.net.WalletRoute
 import app.dawny.wallet.core.chain.Abi
 import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.chain.JsonRpcClient
@@ -16,7 +18,10 @@ import app.dawny.wallet.data.TxStatus
 import app.dawny.wallet.data.WalletAccount
 import java.math.BigInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -30,6 +35,8 @@ data class TransferDraft(
     val recipient: String,
     val amount: BigInteger,
     val viaAgent: Boolean = false,
+    /** The agent's transfer card this came from, if any. */
+    val agentDraftId: String? = null,
 )
 
 data class TransferQuote(
@@ -72,13 +79,15 @@ class TransferService(
     val phase: StateFlow<SendPhase?> = _phase.asStateFlow()
 
     /** Largest native amount sendable after a simple transfer's fee. */
-    suspend fun maxNative(wallet: WalletAccount, network: ChainNetwork): BigInteger {
+    suspend fun maxNative(wallet: WalletAccount, network: ChainNetwork): BigInteger = forWallet(wallet.address) {
         val balance = rpc.getBalance(network, wallet.address)
         val fee = rpc.gasPrice(network).multiply(BigInteger.valueOf(21_000))
-        return (balance - fee).max(BigInteger.ZERO)
+        (balance - fee).max(BigInteger.ZERO)
     }
 
-    suspend fun quote(draft: TransferDraft): TransferQuote {
+    suspend fun quote(draft: TransferDraft): TransferQuote = forWallet(draft.wallet.address) { quoteNow(draft) }
+
+    private suspend fun quoteNow(draft: TransferDraft): TransferQuote {
         val network = draft.network
         val from = draft.wallet.address
         try {
@@ -117,10 +126,15 @@ class TransferService(
         }
     }
 
+    private val _agentSent = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
+
+    /** (agent draft id, transaction hash) each time a transfer the agent drafted is broadcast. */
+    val agentSent: SharedFlow<Pair<String, String>> = _agentSent.asSharedFlow()
+
     /** Signs and broadcasts [quote]. Progress is published on [phase]. */
     fun send(quote: TransferQuote) {
         _phase.value = SendPhase.Signing(quote)
-        scope.launch {
+        scope.launch(WalletRoute(quote.draft.wallet.address)) {
             val draft = quote.draft
             var key: ByteArray? = null
             try {
@@ -160,6 +174,7 @@ class TransferService(
                     ),
                 )
                 _phase.value = SendPhase.Pending(quote, hash)
+                draft.agentDraftId?.let { _agentSent.tryEmit(it to hash) }
 
                 val final = activity.records
                     .map { list -> list.firstOrNull { it.hash == hash } }

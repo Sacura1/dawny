@@ -13,6 +13,8 @@
 
 # Nym core: JNI looks these methods up by their exact names.
 -keep class app.dawny.wallet.core.net.NymNative { *; }
+# The Nym core calls Android's certificate verifier (our copy, see CertificateVerifier.java) over JNI.
+-keep, includedescriptorclasses class org.rustls.platformverifier.** { *; }
 
 # Stack traces in Play Console stay readable after shrinking.
 -keepattributes SourceFile, LineNumberTable

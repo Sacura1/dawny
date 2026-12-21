@@ -1,5 +1,6 @@
 package app.dawny.wallet.ui
 
+import app.dawny.wallet.ui.components.clearFocusOnTap
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -50,7 +51,6 @@ import app.dawny.wallet.ui.screens.send.SendPrefill
 import app.dawny.wallet.ui.screens.send.SendScreen
 import app.dawny.wallet.ui.screens.send.TxStatusScreen
 import app.dawny.wallet.ui.screens.settings.AddWalletScreen
-import app.dawny.wallet.ui.screens.settings.AgentSettingsScreen
 import app.dawny.wallet.ui.screens.settings.RevealSecretScreen
 import app.dawny.wallet.ui.screens.settings.WalletsScreen
 import app.dawny.wallet.ui.screens.token.ImportTokenScreen
@@ -74,7 +74,9 @@ import app.dawny.wallet.ui.theme.DawnyTheme
 private object Routes {
     const val WELCOME = "welcome"
     const val PIN_CREATE = "pin_create"
+    // Backing up a wallet's recovery phrase after setup, from the home screen.
     const val BACKUP_INTRO = "backup_intro"
+    const val BACKUP_PIN = "backup_pin"
     const val SEED_REVEAL = "seed_reveal"
     const val SEED_VERIFY = "seed_verify"
     const val IMPORT = "import"
@@ -94,8 +96,8 @@ private object Routes {
     const val ADD_IMPORT = "add_import"
     const val CONFIRM_REVEAL = "confirm_reveal"
     const val REVEAL = "reveal"
-    const val AGENT_SETTINGS = "agent_settings"
-    const val BROWSER = "browser"
+    const val SETTINGS = "settings"
+    const val TRAFFIC_LOG = "traffic_log"
     const val CHANGE_PIN_CONFIRM = "change_pin_confirm"
     const val CHANGE_PIN = "change_pin"
     const val NEW_PHRASE = "new_phrase"
@@ -105,7 +107,7 @@ private object Routes {
     fun tx(hash: String) = "tx/$hash"
 
     /** Screens reachable while locked. Everything else needs an unlocked session. */
-    val public = setOf(WELCOME, PIN_CREATE, BACKUP_INTRO, SEED_REVEAL, SEED_VERIFY, IMPORT, UNLOCK)
+    val public = setOf(WELCOME, PIN_CREATE, IMPORT, UNLOCK)
 }
 
 @Composable
@@ -123,7 +125,8 @@ fun DawnyRoot(container: AppContainer) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Dawny.colors.background),
+                    .background(Dawny.colors.background)
+                    .clearFocusOnTap(),
             ) {
                 DawnyNavHost(container)
                 ToastHost(toast)
@@ -140,6 +143,9 @@ private fun DawnyNavHost(container: AppContainer) {
     val onboarding: OnboardingViewModel = viewModel { OnboardingViewModel(container.walletService) }
     var sendPrefill by remember { mutableStateOf(SendPrefill(null)) }
     var newPhrase by remember { mutableStateOf<List<String>?>(null) }
+    // The phrase being backed up from the home screen, and the secret it belongs to.
+    var backupWords by remember { mutableStateOf<List<String>?>(null) }
+    var backupSecretId by remember { mutableStateOf<String?>(null) }
 
     // When the session locks (timeout or "Lock now"), cover the app with the lock screen.
     LaunchedEffect(nav) {
@@ -182,12 +188,20 @@ private fun DawnyNavHost(container: AppContainer) {
             )
         }
         composable(Routes.PIN_CREATE) {
+            val toast = LocalToast.current
+            LaunchedEffect(onboarding.error) { onboarding.error?.let { toast.show(it, ToastKind.Error) } }
             PinCreateScreen(
                 onBack = { nav.popBackStack() },
                 onCreated = { pin ->
                     onboarding.setPin(pin)
-                    nav.navigate(if (onboarding.path == OnboardingPath.Create) Routes.BACKUP_INTRO else Routes.IMPORT) {
-                        popUpTo(Routes.PIN_CREATE) { inclusive = true }
+                    if (onboarding.path == OnboardingPath.Create) {
+                        // Straight into the wallet; the home screen asks for the backup afterwards.
+                        onboarding.ensureMnemonic()
+                        onboarding.finish(NewSecret.Mnemonic(onboarding.mnemonic), backedUp = false) { nav.finishOnboarding() }
+                    } else {
+                        nav.navigate(Routes.IMPORT) {
+                            popUpTo(Routes.PIN_CREATE) { inclusive = true }
+                        }
                     }
                 },
             )
@@ -195,29 +209,65 @@ private fun DawnyNavHost(container: AppContainer) {
         composable(Routes.BACKUP_INTRO) {
             BackupIntroScreen(
                 onBack = { nav.popBackStack() },
-                onContinue = {
-                    onboarding.ensureMnemonic()
-                    nav.navigate(Routes.SEED_REVEAL)
+                onContinue = { nav.navigate(Routes.BACKUP_PIN) },
+            )
+        }
+        composable(Routes.BACKUP_PIN) {
+            val wallet = activeWallet(container) ?: return@composable
+            val scope = rememberCoroutineScope()
+            val toast = LocalToast.current
+            ConfirmPinScreen(
+                container = container,
+                title = "Back up your wallet",
+                subtitle = "Enter your passcode to see your recovery phrase.",
+                onBack = { nav.popBackStack() },
+                onConfirmed = {
+                    scope.launch {
+                        val secret = runCatching { container.walletService.revealSecret(wallet) }.getOrNull()
+                        if (secret is app.dawny.wallet.core.RevealedSecret.Phrase) {
+                            backupWords = secret.words
+                            backupSecretId = wallet.secretId
+                            nav.navigate(Routes.SEED_REVEAL) { popUpTo(Routes.BACKUP_PIN) { inclusive = true } }
+                        } else {
+                            toast.show("Couldn't read this wallet's recovery phrase", ToastKind.Error)
+                            nav.popBackStack(Routes.MAIN, inclusive = false)
+                        }
+                    }
                 },
             )
         }
         composable(Routes.SEED_REVEAL) {
-            val words = remember { onboarding.mnemonic }
+            val words = backupWords
+            if (words == null) {
+                LaunchedEffect(Unit) { nav.popBackStack(Routes.MAIN, inclusive = false) }
+                return@composable
+            }
             SeedRevealScreen(
                 words = words,
-                onBack = { nav.popBackStack() },
+                onBack = {
+                    backupWords = null
+                    nav.popBackStack(Routes.MAIN, inclusive = false)
+                },
                 onContinue = { nav.navigate(Routes.SEED_VERIFY) },
             )
         }
         composable(Routes.SEED_VERIFY) {
-            val words = remember { onboarding.mnemonic }
+            val words = backupWords ?: return@composable
+            val scope = rememberCoroutineScope()
+            val toast = LocalToast.current
             SeedVerifyScreen(
                 words = words,
-                busy = onboarding.busy,
-                error = onboarding.error,
+                busy = false,
+                error = null,
                 onBack = { nav.popBackStack() },
                 onVerified = {
-                    onboarding.finish(NewSecret.Mnemonic(words)) { nav.finishOnboarding() }
+                    scope.launch {
+                        backupSecretId?.let { container.settings.setBackupPending(it, false) }
+                        backupWords = null
+                        backupSecretId = null
+                        toast.show("Wallet backed up")
+                        nav.popBackStack(Routes.MAIN, inclusive = false)
+                    }
                 },
             )
         }
@@ -269,12 +319,13 @@ private fun DawnyNavHost(container: AppContainer) {
                     importToken = { nav.navigate(Routes.IMPORT_TOKEN) },
                     openTx = { nav.navigate(Routes.tx(it)) },
                     review = { nav.navigate(Routes.REVIEW) },
-                    agentSettings = { nav.navigate(Routes.AGENT_SETTINGS) },
                     wallets = { nav.navigate(Routes.WALLETS) },
                     addWallet = { nav.navigate(Routes.ADD_WALLET) },
                     revealSecret = { nav.navigate(Routes.CONFIRM_REVEAL) },
+                    backup = { nav.navigate(Routes.BACKUP_INTRO) },
                     changePin = { nav.navigate(Routes.CHANGE_PIN_CONFIRM) },
-                    browser = { nav.navigate(Routes.BROWSER) },
+                    settings = { nav.navigate(Routes.SETTINGS) },
+                    trafficLog = { nav.navigate(Routes.TRAFFIC_LOG) },
                 ),
             )
         }
@@ -437,15 +488,16 @@ private fun DawnyNavHost(container: AppContainer) {
                 },
             )
         }
-        composable(Routes.BROWSER) {
-            val wallet = activeWallet(container) ?: return@composable
-            val network = activeNetwork(container)
-            app.dawny.wallet.ui.screens.browser.BrowserScreen(
+        composable(Routes.TRAFFIC_LOG) {
+            app.dawny.wallet.ui.screens.privacy.TrafficLogScreen(container, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.SETTINGS) {
+            app.dawny.wallet.ui.screens.settings.SettingsScreen(
                 container = container,
-                wallet = wallet,
-                network = network,
-                initialUrl = null,
                 onBack = { nav.popBackStack() },
+                onWallets = { nav.navigate(Routes.WALLETS) },
+                onRevealSecret = { nav.navigate(Routes.CONFIRM_REVEAL) },
+                onChangePin = { nav.navigate(Routes.CHANGE_PIN_CONFIRM) },
             )
         }
         composable(Routes.CHANGE_PIN_CONFIRM) {
@@ -522,9 +574,6 @@ private fun DawnyNavHost(container: AppContainer) {
         composable(Routes.REVEAL) {
             val wallet = activeWallet(container) ?: return@composable
             RevealSecretScreen(container = container, wallet = wallet, onBack = { nav.popBackStack() })
-        }
-        composable(Routes.AGENT_SETTINGS) {
-            AgentSettingsScreen(container = container, onBack = { nav.popBackStack() })
         }
     }
 }

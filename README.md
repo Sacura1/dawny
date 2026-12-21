@@ -1,0 +1,130 @@
+# Dawny
+
+A private, self-custody wallet for BNB Chain, for Android.
+
+Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The blockchain nodes, price services and websites it talks to never see your IP address, and they can't tell which wallets belong to the same person.
+
+**[Get Dawny on Google Play](https://play.google.com/store/apps/details?id=app.dawny.wallet)** · [Website](https://dawnywallet.com)
+
+## What you can do with it
+
+- Hold BNB, BEP-20 tokens and opBNB, with balances, prices, charts and history in one place.
+- Send and receive with QR codes, clear fee estimates and a review step before anything is signed.
+- Keep several wallets, created fresh or restored from a recovery phrase.
+- Use BNB Chain apps such as PancakeSwap, Venus and Lista DAO in the built-in browser.
+- Ask the Dawny agent about your portfolio, or have it draft a transfer for you to approve.
+
+## How Dawny keeps you private
+
+### Every request goes through the mixnet
+
+```mermaid
+flowchart LR
+    A[Your phone] --> B[Entry gateway]
+    B --> C[Mix node]
+    C --> D[Mix node]
+    D --> E[Mix node]
+    E --> F[Exit gateway]
+    F --> G[BNB Chain, prices, websites]
+```
+
+Your phone wraps each request in layers of encryption and sends it through five hops run by independent operators. The mix nodes shuffle and delay packets, and cover traffic means your phone sends at a steady rate whether or not you are doing anything. No single hop knows both who you are and where your request is going. The services at the end see the exit gateway's address, never yours.
+
+This covers everything: balance checks, gas estimates, transactions, prices, token logos, the agent, and every page in the built-in browser. Even website addresses are looked up inside the tunnel, so your mobile carrier or Wi-Fi provider doesn't see which sites you visit.
+
+### It never quietly goes direct
+
+If the mixnet drops, Dawny waits and reconnects. Nothing is sent outside the mixnet on its own. If you need to, you can allow direct connections yourself for ten minutes; the app shows clearly while that's on and switches back by itself.
+
+### Your wallets can't be linked to each other
+
+Most wallets check all your addresses from the same place at the same time, which tells anyone watching that they belong together. Dawny doesn't:
+
+- **Each wallet has its own route.** Every wallet gets its own Nym identity, entry gateway and exit. Switching wallets closes one route and opens another, through an exit your other wallets aren't using.
+- **Enforced at the lowest level.** The part of Dawny that talks to the mixnet refuses to send one wallet's requests on another wallet's route.
+- **A separate browser for each wallet.** Each wallet has its own cookies, site storage and cache, so a site you use with two wallets sees two strangers.
+- **Separate dApp connections.** Connecting a site to one wallet tells it nothing about your others.
+
+### A browser that keeps quiet
+
+Pages in the built-in browser load through the mixnet. Known trackers and analytics scripts are blocked, and every connection request, signature and transaction asks you first.
+
+### An agent that doesn't see your addresses
+
+The agent is optional. Before a message leaves your phone, wallet addresses are replaced with placeholders like `ADDRESS_1`, and swapped back when the reply arrives. The agent can only draft a transfer; nothing moves until you approve it with your passcode or fingerprint. Its service keeps no logs and needs no account.
+
+### Check it yourself
+
+The **Privacy** tab shows the live route (entry, mix nodes and exit), each wallet's route, and a log of every request Dawny has made: which host, why, and which way it went.
+
+The **leak test** proves it on your own phone. It checks that:
+
+1. the mixnet tunnel is up,
+2. websites see the exit's address instead of yours,
+3. website addresses are looked up inside the tunnel,
+4. nothing has gone direct since the tunnel came up,
+5. nothing will fall back to a direct connection on its own,
+6. a request for another wallet is refused on the current wallet's route,
+
+and it shows how long a request takes through the mixnet compared with going direct.
+
+## What stays on your phone
+
+- Recovery phrases and private keys, encrypted with your passcode and with a key in Android's hardware keystore. Every transaction is signed on the phone.
+- Wallet names, addresses, tokens, settings, history and agent chats.
+
+There are no accounts, no email sign-up, and no analytics, advertising or crash-reporting code. Android cloud backup is turned off for wallet data. See the [privacy policy](https://dawnywallet.com/privacy) for the full details.
+
+## How the code is laid out
+
+| Folder | What's in it |
+|---|---|
+| `app/` | The Android app (Kotlin, Jetpack Compose) |
+| `nymcore/` | The Nym connection, written in Rust: the mixnet tunnel, encrypted web requests, website lookups and the local proxy the browser uses |
+| `backend/` | The agent service, a small Cloudflare Worker ([details](backend/README.md)) |
+| `site/` | The website, privacy policy and data deletion page |
+
+All of the app's network traffic goes through one place, `NetworkClient` in [`Network.kt`](app/src/main/java/app/dawny/wallet/core/net/Network.kt), which hands it to the Nym core. Per-wallet routes are in [`WalletRoute.kt`](app/src/main/java/app/dawny/wallet/core/net/WalletRoute.kt) and [`Mixnet.kt`](app/src/main/java/app/dawny/wallet/core/net/Mixnet.kt). The leak test is [`LeakTest.kt`](app/src/main/java/app/dawny/wallet/core/net/LeakTest.kt).
+
+## Building it yourself
+
+### What you need
+
+- JDK 17
+- The Android SDK, with NDK 28
+- Rust, with the Android targets:
+
+  ```sh
+  rustup target add aarch64-linux-android x86_64-linux-android
+  ```
+
+### 1. Build the Nym core
+
+```sh
+export ANDROID_NDK=/path/to/android-sdk/ndk/28.2.13676358
+./nymcore/build-android.sh
+```
+
+This builds the core for 64-bit phones (`arm64-v8a`) and for emulators and Chromebooks (`x86_64`), and copies it into the app. The first build takes a while.
+
+### 2. Build the app
+
+```sh
+./gradlew :app:assembleDebug
+```
+
+The APKs are in `app/build/outputs/apk/debug/`. To run the unit tests:
+
+```sh
+./gradlew :app:testDebugUnitTest
+```
+
+### 3. Turn on the agent (optional)
+
+Deploy the service in `backend/` (see its [README](backend/README.md)), then add its address to `local.properties`:
+
+```properties
+dawny.agentUrl=https://your-worker.example.workers.dev
+```
+
+Without it, the app works normally and the agent is turned off.

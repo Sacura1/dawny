@@ -50,13 +50,18 @@ class WalletService(
 ) {
 
     /** First wallet: creates the vault with [pin] and unlocks the session. */
-    suspend fun createFirstWallet(pin: String, secret: NewSecret, name: String? = null): WalletAccount {
+    /**
+     * Sets up the vault with its first wallet. [backedUp] is false for a phrase made on this
+     * phone that the user hasn't written down yet: the home screen then asks them to.
+     */
+    suspend fun createFirstWallet(pin: String, secret: NewSecret, name: String? = null, backedUp: Boolean = true): WalletAccount {
         val (vaultSecret, account) = buildAccount(secret, name ?: wallets.nextDefaultName())
         if (vault.exists()) vault.wipe()
         val key = vault.create(pin, VaultPayload(listOf(vaultSecret)))
         wallets.clear()
         wallets.add(account)
         settings.setSelectedWalletId(account.id)
+        if (!backedUp) account.secretId?.let { settings.setBackupPending(it, true) }
         pinGuard.recordSuccess()
         session.unlock(key)
         key.fill(0)

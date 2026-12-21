@@ -13,7 +13,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.add
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -25,21 +27,37 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.History
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.text.style.TextOverflow
+import app.dawny.wallet.core.crypto.EthAddress
+import app.dawny.wallet.ui.components.DawnyIcons
+import app.dawny.wallet.ui.components.DawnyMark
+import app.dawny.wallet.ui.components.HSpace
+import app.dawny.wallet.ui.components.VSpace
+import app.dawny.wallet.ui.components.WalletAvatar
+import app.dawny.wallet.ui.screens.browser.BrowserScreen
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,7 +76,6 @@ import app.dawny.wallet.ui.screens.activity.ActivityTab
 import app.dawny.wallet.ui.screens.agent.AgentTab
 import app.dawny.wallet.ui.screens.home.HomeTab
 import app.dawny.wallet.ui.screens.privacy.PrivacyTab
-import app.dawny.wallet.ui.screens.settings.SettingsTab
 import app.dawny.wallet.ui.theme.Dawny
 
 /** Navigation out of the tabbed area into full screens. */
@@ -70,20 +87,31 @@ class MainActions(
     val importToken: () -> Unit,
     val openTx: (String) -> Unit,
     val review: () -> Unit,
-    val agentSettings: () -> Unit,
     val wallets: () -> Unit,
     val addWallet: () -> Unit,
     val revealSecret: () -> Unit,
+    val backup: () -> Unit,
     val changePin: () -> Unit,
-    val browser: () -> Unit,
+    val settings: () -> Unit,
+    val trafficLog: () -> Unit,
 )
 
-enum class MainTab(val label: String, val icon: ImageVector) {
-    WALLET("Wallet", Icons.Rounded.AccountBalanceWallet),
-    ACTIVITY("Activity", Icons.Rounded.History),
-    AGENT("Agent", Icons.Rounded.AutoAwesome),
-    PRIVACY("Privacy", Icons.Rounded.Shield),
-    SETTINGS("Settings", Icons.Rounded.Settings),
+enum class MainTab(val label: String) {
+    WALLET("Wallet"),
+    AGENT("Agent"),
+    ACTIVITY("Activity"),
+    PRIVACY("Privacy"),
+    BROWSER("Browser"),
+    ;
+
+    val icon: ImageVector
+        get() = when (this) {
+            WALLET -> DawnyIcons.Wallet
+            AGENT -> DawnyIcons.Agent
+            ACTIVITY -> DawnyIcons.Activity
+            PRIVACY -> DawnyIcons.Privacy
+            BROWSER -> DawnyIcons.Browser
+        }
 }
 
 /** The selected wallet, falling back to the first one. */
@@ -109,39 +137,189 @@ fun MainScreen(container: AppContainer, actions: MainActions) {
     val holder = rememberSaveableStateHolder()
     val wallet = activeWallet(container) ?: return
     val network = activeNetwork(container)
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    // The browser keeps its page while you visit other tabs, once it has been opened.
+    var browserOpened by rememberSaveable { mutableStateOf(false) }
+    if (tab == MainTab.BROWSER) browserOpened = true
+    val browserRequest by container.browserRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(browserRequest) {
+        if (browserRequest != null) tabIndex = MainTab.BROWSER.ordinal
+    }
 
-    BackHandler(enabled = tab != MainTab.WALLET) { tabIndex = 0 }
+    fun select(next: MainTab) {
+        tabIndex = next.ordinal
+    }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(c.background),
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = !drawer.isOpen && tab != MainTab.WALLET) { select(MainTab.WALLET) }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        // Swiping only closes it, so pages and charts keep their own sideways gestures.
+        gesturesEnabled = drawer.isOpen,
+        scrimColor = c.scrim,
+        drawerContent = {
+            SideMenu(
+                container = container,
+                wallet = wallet,
+                onItem = { action ->
+                    scope.launch { drawer.close() }
+                    action()
+                },
+                actions = actions,
+            )
+        },
     ) {
-        Box(
+        Column(
             Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .statusBarsPadding(),
+                .fillMaxSize()
+                .background(c.background),
         ) {
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
-                label = "tab",
-            ) { current ->
-                holder.SaveableStateProvider(current.name) {
-                    when (current) {
-                        MainTab.WALLET -> HomeTab(container, wallet, network, actions, onOpenAgent = { tabIndex = MainTab.AGENT.ordinal })
-                        MainTab.ACTIVITY -> ActivityTab(container, wallet, actions)
-                        MainTab.AGENT -> AgentTab(container, wallet, network, actions)
-                        MainTab.PRIVACY -> PrivacyTab(container)
-                        MainTab.SETTINGS -> SettingsTab(container, wallet, network, actions)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    // The tab bar never leaves; an open keyboard simply covers it. Marking the
+                    // bar's space as used means a tab's imePadding only lifts its content by the
+                    // part of the keyboard taller than the bar, so opening and closing the
+                    // keyboard is one smooth movement with nothing appearing or vanishing mid-way.
+                    .consumeWindowInsets(WindowInsets.navigationBars.add(WindowInsets(bottom = BottomBarHeight + 1.dp))),
+            ) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(140)) },
+                    label = "tab",
+                ) { current ->
+                    holder.SaveableStateProvider(current.name) {
+                        when (current) {
+                            MainTab.WALLET -> HomeTab(
+                                container, wallet, network, actions,
+                                onOpenAgent = { select(MainTab.AGENT) },
+                                onOpenBrowser = { select(MainTab.BROWSER) },
+                                onOpenMenu = { scope.launch { drawer.open() } },
+                            )
+                            MainTab.AGENT -> AgentTab(container, wallet, network, actions)
+                            MainTab.ACTIVITY -> ActivityTab(container, wallet, actions)
+                            MainTab.PRIVACY -> PrivacyTab(container, onViewAll = actions.trafficLog)
+                            MainTab.BROWSER -> Box(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+                if (browserOpened) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .keepAlive(visible = tab == MainTab.BROWSER),
+                    ) {
+                        // A new browser for each wallet: its own pages, history and site data, so
+                        // no site sees one person behind two wallets.
+                        key(wallet.id) {
+                            BrowserScreen(
+                                container = container,
+                                wallet = wallet,
+                                network = network,
+                                active = tab == MainTab.BROWSER,
+                            )
+                        }
                     }
                 }
             }
+            BottomBar(selected = tab, onSelect = { select(it) })
         }
-        if (!WindowInsets.isImeVisible) {
-            BottomBar(selected = tab, onSelect = { tabIndex = it.ordinal })
+    }
+}
+
+private val BottomBarHeight = 64.dp
+
+/** Lays the content out but only places it while [visible], so a hidden tab keeps its state. */
+private fun Modifier.keepAlive(visible: Boolean): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout(placeable.width, placeable.height) {
+        if (visible) placeable.place(0, 0)
+    }
+}
+
+/** The side menu: the active wallet, then the places that don't need a tab. */
+@Composable
+private fun SideMenu(container: AppContainer, wallet: WalletAccount, actions: MainActions, onItem: (() -> Unit) -> Unit) {
+    val c = Dawny.colors
+    val shown by container.mixnet.shown.collectAsStateWithLifecycle()
+    val connected = shown.state == app.dawny.wallet.core.net.MixnetState.CONNECTED
+    Column(
+        Modifier
+            .fillMaxHeight()
+            .width(304.dp)
+            .background(c.background)
+            .drawBehind {
+                drawLine(c.border, Offset(size.width, 0f), Offset(size.width, size.height), strokeWidth = 1.dp.toPx())
+            }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp),
+    ) {
+        Row(Modifier.padding(start = 12.dp, top = 20.dp, bottom = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            DawnyMark(size = 30.dp)
+            HSpace(10.dp)
+            Text("Dawny", style = Dawny.type.title, color = c.textPrimary)
         }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(c.surface)
+                .border(1.dp, c.border, RoundedCornerShape(18.dp))
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            WalletAvatar(wallet.name, wallet.address, size = 40.dp)
+            HSpace(12.dp)
+            Column(Modifier.weight(1f)) {
+                Text(wallet.name, style = Dawny.type.bodyStrong, color = c.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(EthAddress.short(wallet.address), style = Dawny.type.monoSmall, color = c.textTertiary)
+            }
+        }
+        VSpace(16.dp)
+        MenuItem(DawnyIcons.Wallets, "Wallets") { onItem(actions.wallets) }
+        MenuItem(DawnyIcons.Plus, "Add a wallet") { onItem(actions.addWallet) }
+        MenuItem(DawnyIcons.Settings, "Settings") { onItem(actions.settings) }
+        MenuItem(DawnyIcons.Lock, "Lock now") { onItem { container.session.lock() } }
+        Box(Modifier.weight(1f))
+        Row(Modifier.padding(start = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (connected) c.success else c.brand),
+            )
+            HSpace(8.dp)
+            Text(
+                (if (connected) "Private through Nym" else "Connecting to Nym") + "  ·  v${app.dawny.wallet.BuildConfig.VERSION_NAME}",
+                style = Dawny.type.caption,
+                color = c.textTertiary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MenuItem(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val c = Dawny.colors
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .pressScale(interaction, 0.98f)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = c.textSecondary, modifier = Modifier.size(22.dp))
+        HSpace(14.dp)
+        Text(label, style = Dawny.type.bodyStrong, color = c.textPrimary)
     }
 }
 
@@ -158,7 +336,7 @@ private fun BottomBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .height(64.dp),
+                .height(BottomBarHeight),
         ) {
             MainTab.entries.forEach { item ->
                 BottomItem(item, item == selected, Modifier.weight(1f)) { onSelect(item) }

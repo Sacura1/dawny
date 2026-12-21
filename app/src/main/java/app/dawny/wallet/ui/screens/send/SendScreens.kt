@@ -115,7 +115,14 @@ import java.math.BigDecimal
 import kotlinx.coroutines.launch
 
 /** Values the agent (or a token screen) passes in to pre-fill the send form. */
-data class SendPrefill(val tokenKey: String?, val recipient: String? = null, val amount: String? = null, val viaAgent: Boolean = false)
+data class SendPrefill(
+    val tokenKey: String?,
+    val recipient: String? = null,
+    val amount: String? = null,
+    val viaAgent: Boolean = false,
+    /** The agent's transfer card this send started from. */
+    val agentDraftId: String? = null,
+)
 
 @Composable
 fun SendScreen(
@@ -194,6 +201,7 @@ fun SendScreen(
                                     recipient = EthAddress.toChecksum(recipientTrim),
                                     amount = amount!!,
                                     viaAgent = prefill.viaAgent,
+                                    agentDraftId = prefill.agentDraftId,
                                 ),
                             )
                             onReview()

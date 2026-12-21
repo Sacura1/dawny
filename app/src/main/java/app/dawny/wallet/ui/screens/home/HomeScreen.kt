@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.QrCode2
@@ -76,6 +78,7 @@ import app.dawny.wallet.data.WalletAccount
 import app.dawny.wallet.ui.components.DawnyCard
 import app.dawny.wallet.ui.components.DawnySheet
 import app.dawny.wallet.ui.components.HSpace
+import app.dawny.wallet.ui.components.IconCircleButton
 import app.dawny.wallet.ui.components.Hairline
 import app.dawny.wallet.ui.components.LocalToast
 import app.dawny.wallet.ui.components.MiniIconButton
@@ -92,6 +95,7 @@ import app.dawny.wallet.ui.theme.DawnBrand
 import app.dawny.wallet.ui.theme.Dawny
 import java.math.RoundingMode
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -101,6 +105,8 @@ fun HomeTab(
     network: ChainNetwork,
     actions: MainActions,
     onOpenAgent: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onOpenMenu: () -> Unit,
 ) {
     val c = Dawny.colors
     val scope = rememberCoroutineScope()
@@ -110,19 +116,46 @@ fun HomeTab(
     val state by stateFlow.collectAsStateWithLifecycle()
     val custom by container.tokens.custom.collectAsStateWithLifecycle()
     var switcherOpen by remember { mutableStateOf(false) }
+    val backupPending by container.settings.backupPending.collectAsStateWithLifecycle(initialValue = emptySet())
+    val needsBackup = wallet.secretId != null && wallet.secretId in backupPending
     var networkOpen by remember { mutableStateOf(false) }
 
-    // Refresh on open, when the token list changes, and every minute while visible.
+    // Refresh quietly in the background: when the data is older than half a minute on open,
+    // when the token list changes, and every minute while visible. The cached balances stay
+    // on screen meanwhile; only a pull shows the spinner.
     LaunchedEffect(wallet.address, network, custom.size) {
         while (true) {
-            container.portfolio.refresh(wallet.address, network)
-            delay(60_000)
+            val age = System.currentTimeMillis() - stateFlow.value.updatedAt
+            if (age >= FRESH_MS || !stateFlow.value.loaded) {
+                // On the app's scope: leaving the screen doesn't throw away a refresh that is
+                // halfway through the mixnet.
+                container.scope.launch { container.portfolio.refresh(wallet.address, network) }.join()
+                delay(REFRESH_EVERY_MS)
+            } else {
+                delay((REFRESH_EVERY_MS - age).coerceAtLeast(1_000))
+            }
         }
     }
+    var pulling by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
-        isRefreshing = state.loading && state.loaded,
-        onRefresh = { scope.launch { container.portfolio.refresh(wallet.address, network) } },
+        isRefreshing = pulling,
+        onRefresh = {
+            pulling = true
+            scope.launch {
+                val started = System.currentTimeMillis()
+                try {
+                    container.portfolio.refresh(wallet.address, network)
+                    // A refresh that was already running makes this one return at once: wait for it.
+                    container.portfolio.state(wallet.address, network).first { !it.loading }
+                } finally {
+                    // Turning the indicator off in the same frame it turned on leaves it stuck on
+                    // screen; keep it up for a moment so it settles back properly.
+                    delay((MIN_PULL_MS - (System.currentTimeMillis() - started)).coerceAtLeast(0))
+                    pulling = false
+                }
+            }
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -131,9 +164,11 @@ fun HomeTab(
                     Modifier
                         .fillMaxWidth()
                         .height(64.dp)
-                        .padding(start = 16.dp, end = 16.dp),
+                        .padding(start = 8.dp, end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    IconCircleButton(app.dawny.wallet.ui.components.DawnyIcons.Menu, "Menu", onClick = onOpenMenu)
+                    HSpace(4.dp)
                     WalletChip(wallet) { switcherOpen = true }
                     Box(Modifier.weight(1f))
                     NetworkPill(container, network) { networkOpen = true }
@@ -150,6 +185,11 @@ fun HomeTab(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+            if (needsBackup) {
+                item {
+                    BackupCard(onClick = actions.backup, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+                }
+            }
             item {
                 Row(
                     Modifier
@@ -160,7 +200,7 @@ fun HomeTab(
                     ActionTile(Icons.Rounded.ArrowUpward, "Send", Modifier.weight(1f)) { actions.send(null) }
                     ActionTile(Icons.Rounded.ArrowDownward, "Receive", Modifier.weight(1f), actions.receive)
                     ActionTile(Icons.Rounded.AutoAwesome, "Agent", Modifier.weight(1f), onOpenAgent)
-                    ActionTile(Icons.Rounded.Language, "dApps", Modifier.weight(1f), actions.browser)
+                    ActionTile(Icons.Rounded.Language, "dApps", Modifier.weight(1f), onOpenBrowser)
                 }
             }
             item {
@@ -171,7 +211,10 @@ fun HomeTab(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("Assets", style = Dawny.type.titleSmall, color = c.textPrimary, modifier = Modifier.weight(1f))
-                    if (state.loaded && state.error != null) {
+                    // A failed background update only matters once the numbers are getting old.
+                    if (state.loaded && state.error != null &&
+                        System.currentTimeMillis() - state.updatedAt > STALE_MS
+                    ) {
                         Text(
                             "Update failed",
                             style = Dawny.type.caption,
@@ -277,11 +320,13 @@ private fun WalletChip(wallet: WalletAccount, onClick: () -> Unit) {
 @Composable
 private fun NetworkPill(container: AppContainer, network: ChainNetwork, onClick: () -> Unit) {
     val c = Dawny.colors
-    val mixnet by container.net.mixnet.collectAsStateWithLifecycle()
-    val strict by container.net.strict.collectAsStateWithLifecycle()
-    val route = remember(mixnet, strict) { container.net.currentRoute() }
+    // The smoothed status: a quick switch to a new exit doesn't flicker the dot.
+    val shown by container.mixnet.shown.collectAsStateWithLifecycle()
+    val directUntil by container.net.directUntil.collectAsStateWithLifecycle()
+    val route = remember(shown, directUntil) { container.net.currentRoute() }
     val dot = when {
-        mixnet == app.dawny.wallet.core.net.MixnetState.CONNECTING -> c.brand
+        shown.state == app.dawny.wallet.core.net.MixnetState.CONNECTED -> c.success
+        shown.state == app.dawny.wallet.core.net.MixnetState.CONNECTING -> c.brand
         route == Route.MIXNET -> c.success
         route == Route.DIRECT -> c.warning
         else -> c.error
@@ -443,6 +488,45 @@ private fun ActionTile(icon: ImageVector, label: String, modifier: Modifier = Mo
     }
 }
 
+/** Shown until the wallet's recovery phrase has been written down and confirmed. */
+@Composable
+private fun BackupCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = Dawny.colors
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .fillMaxWidth()
+            .pressScale(interaction, 0.98f)
+            .clip(RoundedCornerShape(18.dp))
+            .background(c.surface)
+            .border(1.dp, c.brand.copy(alpha = 0.35f), RoundedCornerShape(18.dp))
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(c.brandSoft),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Key, null, tint = c.brand, modifier = Modifier.size(20.dp))
+        }
+        HSpace(12.dp)
+        Column(Modifier.weight(1f)) {
+            Text("Back up your wallet", style = Dawny.type.bodyStrong, color = c.textPrimary)
+            Text(
+                "Write down your recovery phrase so you can restore this wallet if you lose your phone.",
+                style = Dawny.type.caption,
+                color = c.textSecondary,
+            )
+        }
+        HSpace(8.dp)
+        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = c.textTertiary)
+    }
+}
+
 @Composable
 fun AssetRow(holding: Holding, hidden: Boolean, network: ChainNetwork, onClick: () -> Unit) {
     val c = Dawny.colors
@@ -546,10 +630,10 @@ private fun LoadError(message: String, loading: Boolean, onRetry: () -> Unit) {
             kind = app.dawny.wallet.ui.components.ButtonKind.Secondary,
             loading = loading,
         )
-        if (message.contains("strict", ignoreCase = true)) {
+        if (message.contains("mixnet", ignoreCase = true)) {
             VSpace(8.dp)
             Text(
-                "Strict privacy mode is on in the Privacy tab, and the mixnet isn't connected yet.",
+                "Dawny only goes online through the Nym mixnet. It retries on its own, and the Privacy tab shows its progress.",
                 style = Dawny.type.caption,
                 color = c.textSecondary,
             )
@@ -656,8 +740,8 @@ private fun NetworkSheet(container: AppContainer, current: ChainNetwork, onDismi
         Notice(
             text = when (route) {
                 Route.MIXNET -> "Requests are routed through the Nym mixnet."
-                Route.DIRECT -> "Requests are going direct right now. See the Privacy tab for the mixnet status."
-                Route.BLOCKED -> "Strict privacy mode is blocking requests until the mixnet connects."
+                Route.DIRECT -> "You allowed direct connections for a few minutes. They end when the mixnet reconnects."
+                Route.BLOCKED -> "Requests wait for the Nym mixnet. Nothing goes out until it connects."
             },
             kind = if (route == Route.MIXNET) ToastKind.Success else ToastKind.Info,
             modifier = Modifier.padding(horizontal = ScreenPadding),
@@ -665,3 +749,9 @@ private fun NetworkSheet(container: AppContainer, current: ChainNetwork, onDismi
     }
 }
 
+private const val FRESH_MS = 30_000L
+private const val REFRESH_EVERY_MS = 60_000L
+private const val STALE_MS = 5 * 60_000L
+
+/** Shortest time the pull-to-refresh indicator stays up. */
+private const val MIN_PULL_MS = 600L

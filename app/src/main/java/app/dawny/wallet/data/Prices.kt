@@ -151,7 +151,23 @@ class PriceService(private val net: NetworkClient) {
         return pairs.mapNotNull { (token, pair) -> byPair[pair]?.let { token.key to it } }.toMap()
     }
 
+    private val charts = ConcurrentHashMap<String, Pair<Long, List<ChartPoint>>>()
+
+    /** The last chart fetched for this token and range, if any, to show at once. */
+    fun cachedChart(token: Token, range: ChartRange): List<ChartPoint>? = charts["${token.key}:$range"]?.second
+
+    /** The chart, from memory when it is recent; otherwise fetched (through the mixnet). */
     suspend fun chart(token: Token, range: ChartRange): List<ChartPoint> {
+        val key = "${token.key}:$range"
+        charts[key]?.let { (at, points) ->
+            if (System.currentTimeMillis() - at < CHART_FRESH_MS) return points
+        }
+        val points = fetchChart(token, range)
+        if (points.isNotEmpty()) charts[key] = System.currentTimeMillis() to points
+        return points.ifEmpty { charts[key]?.second.orEmpty() }
+    }
+
+    private suspend fun fetchChart(token: Token, range: ChartRange): List<ChartPoint> {
         geckoId(token)?.let { id ->
             val days = when (range) {
                 ChartRange.DAY -> 1
@@ -192,5 +208,6 @@ class PriceService(private val net: NetworkClient) {
 
     private companion object {
         const val CACHE_MS = 60_000L
+        const val CHART_FRESH_MS = 5 * 60_000L
     }
 }

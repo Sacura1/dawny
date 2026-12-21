@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import app.dawny.wallet.core.chain.ChainNetwork
 import kotlinx.coroutines.flow.Flow
@@ -16,7 +17,6 @@ import kotlinx.coroutines.flow.map
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-const val DEFAULT_AGENT_MODEL = "gpt-5-mini"
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "dawny_settings")
 
@@ -31,11 +31,18 @@ class SettingsRepository(context: Context) {
         val pinFailures = intPreferencesKey("pin_failures")
         val pinLockedUntil = longPreferencesKey("pin_locked_until")
         val networkId = longPreferencesKey("network_chain_id")
-        val strictPrivacy = booleanPreferencesKey("strict_privacy")
-        val mixnetEnabled = booleanPreferencesKey("mixnet_enabled")
-        val agentModel = stringPreferencesKey("agent_model")
-        val agentKeySet = booleanPreferencesKey("agent_key_set")
         val hideBalances = booleanPreferencesKey("hide_balances")
+        val backupPending = stringSetPreferencesKey("backup_pending")
+    }
+
+    /** Recovery phrases (by secret id) the user hasn't written down and confirmed yet. */
+    val backupPending: Flow<Set<String>> = store.data.map { it[Keys.backupPending] ?: emptySet() }
+
+    suspend fun setBackupPending(secretId: String, pending: Boolean) {
+        store.edit {
+            val now = it[Keys.backupPending] ?: emptySet()
+            it[Keys.backupPending] = if (pending) now + secretId else now - secretId
+        }
     }
 
     val network: Flow<ChainNetwork> = store.data.map { prefs ->
@@ -44,31 +51,6 @@ class SettingsRepository(context: Context) {
 
     suspend fun setNetwork(network: ChainNetwork) {
         store.edit { it[Keys.networkId] = network.chainId }
-    }
-
-    val strictPrivacy: Flow<Boolean> = store.data.map { it[Keys.strictPrivacy] ?: false }
-
-    suspend fun setStrictPrivacy(enabled: Boolean) {
-        store.edit { it[Keys.strictPrivacy] = enabled }
-    }
-
-    /** Route traffic through the Nym mixnet. On by default: privacy is the point of Dawny. */
-    val mixnetEnabled: Flow<Boolean> = store.data.map { it[Keys.mixnetEnabled] ?: true }
-
-    suspend fun setMixnetEnabled(enabled: Boolean) {
-        store.edit { it[Keys.mixnetEnabled] = enabled }
-    }
-
-    val agentModel: Flow<String> = store.data.map { it[Keys.agentModel] ?: DEFAULT_AGENT_MODEL }
-
-    suspend fun setAgentModel(model: String) {
-        store.edit { it[Keys.agentModel] = model.trim().ifEmpty { DEFAULT_AGENT_MODEL } }
-    }
-
-    val agentKeySet: Flow<Boolean> = store.data.map { it[Keys.agentKeySet] ?: false }
-
-    suspend fun setAgentKeySet(set: Boolean) {
-        store.edit { it[Keys.agentKeySet] = set }
     }
 
     val hideBalances: Flow<Boolean> = store.data.map { it[Keys.hideBalances] ?: false }

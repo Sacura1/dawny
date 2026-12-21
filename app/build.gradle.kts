@@ -14,9 +14,24 @@ android {
         applicationId = "app.dawny.wallet"
         minSdk = 28
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 4
+        versionName = "0.2.2"
         vectorDrawables { useSupportLibrary = true }
+        // The Nym core is built for 64-bit ARM phones and x86_64 (emulators, Chromebooks).
+        // Without it the wallet can't connect, so the Play bundle offers the app only to
+        // those devices. APK builds do the same through the splits below (this setting and
+        // the splits can't be on together).
+        if (gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }) {
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
+
+        // The agent service URL (see backend/README.md). Set `dawny.agentUrl` in
+        // local.properties or ~/.gradle/gradle.properties; without it the agent is off.
+        val localProps = Properties().apply {
+            rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+        }
+        val agentUrl = (findProperty("dawny.agentUrl") as String?) ?: localProps.getProperty("dawny.agentUrl") ?: ""
+        buildConfigField("String", "AGENT_URL", "\"${agentUrl.trimEnd('/')}\"")
     }
 
     // Release signing reads keystore.properties (kept out of version control):
@@ -36,6 +51,19 @@ android {
         }
     } else {
         null
+    }
+
+    // Google Play rejects bundles signed with the debug key, so the Play bundle needs the
+    // upload key. -Pdawny.allowDebugBundle=true builds one anyway, for local checks only.
+    if (releaseSigning == null && findProperty("dawny.allowDebugBundle") != "true") {
+        gradle.taskGraph.whenReady {
+            if (allTasks.any { it.path == ":app:bundleRelease" }) {
+                throw GradleException(
+                    "The Play bundle needs your upload key: create keystore.properties in the project " +
+                        "root (storeFile, storePassword, keyAlias, keyPassword).",
+                )
+            }
+        }
     }
 
     buildTypes {
@@ -58,6 +86,19 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+
+    // One APK per chip type for sideloading (each carries only its own Nym core), plus the
+    // universal APK. The Play Store build is the app bundle, which splits by itself (and
+    // can't be built while these splits are on).
+    val buildingBundle = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+    splits {
+        abi {
+            isEnable = !buildingBundle
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = true
+        }
     }
 
     packaging {

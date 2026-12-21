@@ -1,5 +1,6 @@
 package app.dawny.wallet.data
 
+import app.dawny.wallet.core.net.forWallet
 import app.dawny.wallet.core.chain.Abi
 import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.chain.JsonRpcClient
@@ -76,6 +77,12 @@ class PortfolioRepository(
     private val prices: PriceService,
     private val tokens: TokenRepository,
     private val activity: ActivityRepository,
+    private val cache: PortfolioCache? = null,
+    /**
+     * Debug builds only: balances by token symbol to show instead of the chain's, for store
+     * screenshots. Prices stay real. Never cached and never turned into activity.
+     */
+    private val demoBalances: () -> Map<String, BigDecimal>? = { null },
 ) {
     private val states = ConcurrentHashMap<String, MutableStateFlow<PortfolioState>>()
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -121,12 +128,25 @@ class PortfolioRepository(
 
     private fun key(address: String, network: ChainNetwork) = "${network.chainId}:${address.lowercase()}"
 
-    fun state(address: String, network: ChainNetwork): StateFlow<PortfolioState> =
-        states.getOrPut(key(address, network)) { MutableStateFlow(PortfolioState()) }
-
-    suspend fun refresh(address: String, network: ChainNetwork) {
+    /** Starts from the cached balances when there are some, so screens never open empty. */
+    fun state(address: String, network: ChainNetwork): StateFlow<PortfolioState> {
         val k = key(address, network)
-        val flow = states.getOrPut(k) { MutableStateFlow(PortfolioState()) }
+        return states.getOrPut(k) { MutableStateFlow(cache?.get(k) ?: PortfolioState()) }
+    }
+
+    /** Once the cache file has been read, fills any screen that opened before it was ready. */
+    fun seedFromCache() {
+        val cache = cache ?: return
+        states.forEach { (k, flow) ->
+            if (!flow.value.loaded) cache.get(k)?.let { cached -> flow.update { if (it.loaded) it else cached.copy(loading = it.loading) } }
+        }
+    }
+
+    suspend fun refresh(address: String, network: ChainNetwork): Unit = forWallet(address) { refreshNow(address, network) }
+
+    private suspend fun refreshNow(address: String, network: ChainNetwork) {
+        val k = key(address, network)
+        val flow = states.getOrPut(k) { MutableStateFlow(cache?.get(k) ?: PortfolioState()) }
         val lock = locks.getOrPut(k) { Mutex() }
         if (lock.isLocked) return
         lock.withLock {
@@ -139,7 +159,19 @@ class PortfolioRepository(
                     val priceMap = priceJob.await()
                     list.mapIndexed { i, token -> Holding(token, balances[i], priceMap[token.key]) }
                 }
-                flow.value = PortfolioState(holdings, loading = false, loaded = true, updatedAt = System.currentTimeMillis())
+                val demo = demoBalances()
+                if (demo != null) {
+                    flow.value = PortfolioState(
+                        holdings.map { h ->
+                            demo[h.token.symbol.uppercase()]?.let { h.copy(raw = it.movePointRight(h.token.decimals).toBigInteger()) } ?: h
+                        },
+                        loading = false, loaded = true, updatedAt = System.currentTimeMillis(),
+                    )
+                    return@withLock
+                }
+                val fresh = PortfolioState(holdings, loading = false, loaded = true, updatedAt = System.currentTimeMillis())
+                flow.value = fresh
+                cache?.put(k, fresh)
                 activity.observeBalances(address, network, holdings.map { it.token to it.raw })
             } catch (e: CancellationException) {
                 flow.update { it.copy(loading = false) }

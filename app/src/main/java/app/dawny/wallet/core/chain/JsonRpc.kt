@@ -19,7 +19,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
 
 /** A JSON-RPC error returned by the node, e.g. "insufficient funds for gas". */
-class RpcException(message: String) : IOException(message)
+/** A node's error answer; [code] and [data] (revert data, say) are passed on to dApps as-is. */
+class RpcException(message: String, val code: Int? = null, val data: JsonElement? = null) : IOException(message)
 
 data class TxReceipt(
     val status: Boolean,
@@ -59,8 +60,9 @@ class JsonRpcClient(private val net: NetworkClient) {
                 val error = obj["error"]
                 if (error != null && error !is JsonNull) {
                     val message = (error as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull ?: error.toString()
+                    val code = (error as? JsonObject)?.get("code")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
                     // A node-level error is the answer, not a reason to try another endpoint.
-                    throw RpcException(message)
+                    throw RpcException(message, code, (error as? JsonObject)?.get("data"))
                 }
                 return obj["result"] ?: JsonNull
             } catch (e: RpcException) {

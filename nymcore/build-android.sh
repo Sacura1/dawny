@@ -16,7 +16,11 @@ case "$(uname -s)" in
            ANDROID_NDK="${ANDROID_NDK:-$SDK/ndk/28.2.13676358}"
            export PATH="/c/Users/HP/All files/.cargo/bin:$PATH"
            export RUSTUP_HOME="${RUSTUP_HOME:-C:\\SSD-Recovery\\Sacura-20261027-100646\\.rustup}"
-           export CARGO_HOME="${CARGO_HOME:-C:\\Users\\HP\\All files\\.cargo}" ;;
+           export CARGO_HOME="${CARGO_HOME:-C:\\Users\\HP\\All files\\.cargo}"
+           # Nym's storage crates check their SQL at build time against sqlite://$OUT_DIR/....
+           # A Windows path with backslashes after "C:" doesn't parse as a URL; forward
+           # slashes do, and SQLite still opens the file.
+           export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$(cygpath -m "$HERE/target")}" ;;
 esac
 NDK="${ANDROID_NDK:-${ANDROID_NDK_HOME:?set ANDROID_NDK to your NDK directory}}"
 TC="$NDK/toolchains/llvm/prebuilt/$HOST/bin"
@@ -31,9 +35,9 @@ build() {
   export "CXX_${var}=$TC/${triple}${API}-clang++${EXT}"
   export "AR_${var}=$AR_BIN"
   export "CARGO_TARGET_${upper}_LINKER=$TC/${triple}${API}-clang${EXT}"
-  (cd "$HERE" && cargo build --release --locked --target "$triple")
+  (cd "$HERE" && cargo build --release --target "$triple")
   mkdir -p "$HERE/../app/src/main/jniLibs/$abi"
-  cp "$HERE/target/$triple/release/libdawny_nym.so" "$HERE/../app/src/main/jniLibs/$abi/"
+  cp "${CARGO_TARGET_DIR:-$HERE/target}/$triple/release/libdawny_nym.so" "$HERE/../app/src/main/jniLibs/$abi/"
   echo "built $abi: $(du -h "$HERE/../app/src/main/jniLibs/$abi/libdawny_nym.so" | cut -f1)"
 }
 

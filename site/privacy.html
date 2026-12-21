@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Dawny</title>
+  <meta name="description" content="What Dawny collects, what it doesn't, and how to have data deleted.">
+  <meta name="theme-color" content="#000000">
+  <link rel="icon" href="img/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap">
+      <a class="brand" href="./"><img src="img/logo.svg" alt="">Dawny</a>
+      <nav class="nav-links">
+        <a href="./#features">Features</a>
+        <a href="delete.html">Delete your data</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="doc">
+    <div class="wrap">
+      <div class="kicker">Legal</div>
+      <h1>Privacy policy</h1>
+      <p class="updated">Last updated 20 December 2026</p>
+
+      <div class="summary">
+        <h2>The short version</h2>
+        <ul>
+          <li>Dawny has no accounts. We never ask for your name, email or phone number to use the app.</li>
+          <li>Your recovery phrase and keys are created on your phone, stay there, and are encrypted.</li>
+          <li>The app's network traffic goes through the Nym mixnet, so the services it talks to don't see your IP address.</li>
+          <li>The app contains no analytics, advertising or crash-reporting code.</li>
+          <li>The optional agent sends your question and a summary of your balances to our service, which passes it to Anthropic to write a reply. Wallet addresses are replaced with placeholders first, and we don't store the conversation unless you report a reply.</li>
+        </ul>
+      </div>
+
+      <h2>Who we are</h2>
+      <p>This policy covers the Dawny mobile app for Android and the services it uses ("Dawny", "we", "us"). Dawny is a self-custody wallet: we never hold your funds or your keys and can't move them.</p>
+
+      <h2>Information that stays on your phone</h2>
+      <p>The following is stored only on your device. We never receive it.</p>
+      <ul>
+        <li><b>Recovery phrases and private keys.</b> Encrypted twice: with a key derived from your passcode, and with a key held in the Android Keystore that can't be copied off the phone.</li>
+        <li><b>Your passcode</b> is never stored. It's only used to unlock the encrypted keys.</li>
+        <li><b>Wallet names, addresses, saved tokens and settings.</b></li>
+        <li><b>Last known balances and prices,</b> kept encrypted so the app can show them right away when it opens.</li>
+        <li><b>Activity history,</b> agent conversations and the list of websites you've connected to.</li>
+        <li><b>The connection ledger,</b> a log of which hosts the app contacted and why, shown on the Privacy screen.</li>
+      </ul>
+      <p>Android's automatic cloud backup is not used for this data. Removing a wallet in the app deletes its data; uninstalling the app deletes everything.</p>
+
+      <h2>Permissions</h2>
+      <ul>
+        <li><b>Internet</b> to reach the blockchain and price services through the mixnet.</li>
+        <li><b>Camera</b> only when you choose to scan a QR code. Images are processed on the phone and never stored or sent.</li>
+        <li><b>Biometrics</b> if you turn on fingerprint or face unlock. Android handles this; Dawny only learns whether the check passed.</li>
+        <li><b>Vibration</b> for haptic feedback.</li>
+      </ul>
+
+      <h2>Information sent over the network</h2>
+      <p>To show balances and send transactions a wallet has to talk to outside services. By default all of Dawny's traffic goes through the <a href="https://nym.com" rel="noopener">Nym mixnet</a>, which hides your IP address from those services and from the mix nodes in between. If the mixnet is unavailable, Dawny waits rather than connecting directly.</p>
+      <table>
+        <thead><tr><th>Service</th><th>What it receives</th><th>Why</th></tr></thead>
+        <tbody>
+          <tr><td>BNB Chain RPC nodes (for example bnbchain.org)</td><td>Your public wallet addresses, balance and gas queries, and transactions you've signed</td><td>To read balances and broadcast transactions</td></tr>
+          <tr><td>CoinGecko</td><td>The tokens to price; no addresses</td><td>To show prices and charts</td></tr>
+          <tr><td>Nym network</td><td>Encrypted packets; no single node can see both you and where your traffic goes</td><td>To hide your IP address</td></tr>
+          <tr><td>Websites you open in the in-app browser</td><td>What any website receives when you visit it, minus your IP address</td><td>To show the page; known trackers are blocked</td></tr>
+        </tbody>
+      </table>
+      <p><b>Going direct.</b> You can choose to allow direct connections for ten minutes when the mixnet is down. While that's on, the services above can see your IP address. The app shows clearly when it's on, and it turns off on its own.</p>
+      <p><b>Blockchains are public.</b> Transactions you send are recorded permanently on the public blockchain, visible to anyone. Neither we nor anyone else can delete them.</p>
+
+      <h2 id="agent">The Dawny agent</h2>
+      <p>The agent is optional. When you send it a message:</p>
+      <ul>
+        <li>The app sends your message, the earlier messages in that chat, and a short wallet summary (token symbols, balances and their dollar value, the network, and the names you gave your wallets) to the Dawny agent service. This also travels through the mixnet.</li>
+        <li>Wallet addresses in any of that are replaced with placeholders like ADDRESS_1 on your phone before sending, and swapped back when the reply arrives.</li>
+        <li>Our service forwards the request to <a href="https://www.anthropic.com/legal/privacy" rel="noopener">Anthropic</a>, which runs the Claude model that writes the reply. Anthropic processes it under its commercial API terms, which don't allow using it to train models.</li>
+        <li>Our service doesn't store your messages or replies and keeps no request logs.</li>
+      </ul>
+      <p><b>Reporting a reply.</b> Every reply has a Report option. If you use it, the app sends that reply, the question just before it, and the reason you picked, again through the mixnet and with wallet addresses still replaced by placeholders. We keep the report only to review it and improve the agent, it isn't linked to your token or to you, and we delete it once it's reviewed, and in any case within 90 days.</p>
+      <p>To limit abuse without accounts, the app gets an anonymous random token the first time you use the agent. The service only counts how many messages each token sent today so it can apply a daily limit. Those counts aren't linked to you and are deleted after the day ends.</p>
+
+      <h2>Deletion requests and questions</h2>
+      <p>If you use the <a href="delete.html">data request form</a>, we receive the email address you give us, and optionally a wallet address and a note. We use them only to answer you. We delete each request once we've dealt with it, and in any case within 90 days.</p>
+
+      <h2>What we don't do</h2>
+      <ul>
+        <li>We don't sell or share personal information.</li>
+        <li>We don't use analytics, advertising identifiers, tracking pixels or crash reporters.</li>
+        <li>We don't build a profile of you, and we couldn't link your wallets to you if we wanted to.</li>
+      </ul>
+
+      <h2>Your rights and deleting your data</h2>
+      <p>Because almost everything lives on your phone, you are in control of it:</p>
+      <ul>
+        <li><b>Delete a wallet:</b> in the app, open Settings, then Wallets, and tap Remove next to it.</li>
+        <li><b>Delete everything:</b> uninstall Dawny or clear its storage in Android settings.</li>
+        <li><b>Data we hold:</b> the only data we could hold about you is a privacy request you sent us. Ask us to delete it, or anything else, using the <a href="delete.html">deletion request form</a>. We'll answer within 30 days.</li>
+      </ul>
+      <p>Depending on where you live (for example under the GDPR or CCPA) you may have rights to access, correct, delete or move personal data, and to complain to your data protection authority. You can use the same form for any of these.</p>
+
+      <h2>Security</h2>
+      <p>Keys are encrypted with your passcode and with a hardware-backed key where your phone supports it, signing happens on the device, and every transaction needs your passcode or biometrics. No system is perfectly secure: keep your recovery phrase offline and never share it. We will never ask you for it.</p>
+
+      <h2>Children</h2>
+      <p>Dawny is meant for adults and isn't directed at children under 13. We don't knowingly collect information from children.</p>
+
+      <h2>Changes</h2>
+      <p>If we change this policy we'll update the date at the top, and for significant changes we'll say so in the app.</p>
+
+      <h2>Contact</h2>
+      <p>For any privacy question, use the <a href="delete.html">request form</a> and choose "A privacy question".</p>
+    </div>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div>
+        <a class="brand" href="./"><img src="img/logo.svg" alt="">Dawny</a>
+        <p>A private, self-custody wallet for BNB Chain, routed through the Nym mixnet.</p>
+      </div>
+      <div class="foot-links">
+        <div>
+          <h4>Product</h4>
+          <a href="./#features">Features</a>
+          <a href="./#how">How it works</a>
+          <a href="./#faq">FAQ</a>
+        </div>
+        <div>
+          <h4>Legal</h4>
+          <a href="privacy.html">Privacy policy</a>
+          <a href="terms.html">Terms of Service</a>
+          <a href="delete.html">Delete your data</a>
+        </div>
+      </div>
+    </div>
+  </footer>
+  <script src="site.js" defer></script>
+</body>
+</html>

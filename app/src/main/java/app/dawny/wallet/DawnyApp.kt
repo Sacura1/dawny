@@ -1,5 +1,7 @@
 package app.dawny.wallet
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -48,8 +50,14 @@ class DawnyApp : Application() {
 }
 
 /** Hand-wired dependencies; small enough that a DI framework would only add weight. */
+/** Dawny's privacy policy, opened in the in-app browser so the visit goes through the mixnet too. */
+const val PRIVACY_POLICY_URL = "https://dawnywallet.com/privacy"
+
 class AppContainer(context: Context) {
     private val dir = File(context.filesDir, "wallet").apply { mkdirs() }
+
+    /** A page another screen wants the Browser tab to open; cleared once it's opened. */
+    val browserRequest = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 
     val settings = SettingsRepository(context)
     val wallets = WalletRepository(File(dir, "wallets.json"))
@@ -65,21 +73,56 @@ class AppContainer(context: Context) {
 
     val ledger = TrafficLedger()
     val net = NetworkClient(ledger)
-    val mixnet = MixnetController(net, settings, scope)
+    val mixnet = MixnetController(net, context, scope)
     val leakTest = LeakTest(net, mixnet, ledger)
     val rpc = JsonRpcClient(net)
     val tokens = TokenRepository(File(dir, "tokens.json"), rpc)
     val prices = PriceService(net)
     val logos = LogoRepository(File(context.cacheDir, "logos"), net)
     val activity = ActivityRepository(File(dir, "activity.json"), File(dir, "balances.json"), rpc, scope)
-    val portfolio = PortfolioRepository(rpc, prices, tokens, activity)
+    private val portfolioCache = app.dawny.wallet.data.PortfolioCache(File(dir, "portfolio_cache.json"), tokens)
+    val portfolio = PortfolioRepository(rpc, prices, tokens, activity, portfolioCache, ::demoBalances)
+
+    /**
+     * Debug builds only: lines like "BNB=4.82" in files/wallet/demo_balances (written with
+     * `adb shell run-as`) replace the shown balances, for store screenshots.
+     */
+    private fun demoBalances(): Map<String, java.math.BigDecimal>? {
+        if (!BuildConfig.DEBUG) return null
+        val file = File(dir, "demo_balances").takeIf { it.exists() } ?: return null
+        return file.readLines().mapNotNull { line ->
+            val (symbol, amount) = line.split('=', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+            amount.trim().toBigDecimalOrNull()?.let { symbol.trim().uppercase() to it }
+        }.toMap()
+    }
     val transfers = TransferService(rpc, walletService, activity, portfolio, scope)
-    val agent = AgentService(net)
+    val agent = AgentService(net, walletService)
+    val chats = app.dawny.wallet.core.agent.ChatStore(File(dir, "agent_chats.json"))
     val dapps by lazy { app.dawny.wallet.core.dapp.DappBridge(this) }
 
     fun start() {
-        scope.launch { settings.strictPrivacy.collect { net.setStrict(it) } }
-        mixnet.start()
+        // A transfer the agent drafted was sent: mark its card, even if that chat isn't open.
+        scope.launch {
+            transfers.agentSent.collect { (draftId, hash) -> chats.markDraftSent(draftId, hash) }
+        }
+        // The tunnel belongs to the selected wallet: point it there before it first
+        // connects, and move it whenever the user switches wallets.
+        scope.launch {
+            var first = true
+            combine(wallets.wallets, settings.selectedWalletId) { list, id ->
+                (list.firstOrNull { it.id == id } ?: list.firstOrNull())?.address
+            }.distinctUntilChanged().collect { address ->
+                address?.let(mixnet::useWallet)
+                if (first) {
+                    first = false
+                    mixnet.start()
+                }
+            }
+        }
         activity.resumeWatching()
+        scope.launch {
+            portfolioCache.load(wallets.wallets.value.map { it.address.lowercase() }.toSet())
+            portfolio.seedFromCache()
+        }
     }
 }

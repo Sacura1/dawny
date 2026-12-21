@@ -41,7 +41,7 @@ class OnboardingViewModel(private val service: WalletService) : ViewModel() {
         if (mnemonic.isEmpty()) mnemonic = Bip39.generate(12)
     }
 
-    fun finish(secret: NewSecret, onDone: () -> Unit) {
+    fun finish(secret: NewSecret, backedUp: Boolean = true, onDone: () -> Unit) {
         val code = pin ?: run {
             error = "Your passcode was lost. Please start again."
             return
@@ -50,7 +50,7 @@ class OnboardingViewModel(private val service: WalletService) : ViewModel() {
         busy = true
         error = null
         viewModelScope.launch {
-            runCatching { service.createFirstWallet(code, secret) }
+            runCatching { service.createFirstWallet(code, secret, backedUp = backedUp) }
                 .onSuccess {
                     onDone()
                     forgetSecrets()

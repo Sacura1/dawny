@@ -12,9 +12,11 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dawny.wallet.AppContainer
+import app.dawny.wallet.PRIVACY_POLICY_URL
 import app.dawny.wallet.BuildConfig
 import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.net.Route
@@ -49,7 +52,12 @@ import app.dawny.wallet.ui.components.SettingsSection
 import app.dawny.wallet.ui.components.TabHeader
 import app.dawny.wallet.ui.components.ToastKind
 import app.dawny.wallet.ui.components.VSpace
-import app.dawny.wallet.ui.screens.main.MainActions
+import app.dawny.wallet.ui.screens.main.activeNetwork
+import app.dawny.wallet.ui.screens.main.activeWallet
+import app.dawny.wallet.ui.components.DawnyTopBar
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import app.dawny.wallet.ui.security.BiometricAuth
 import app.dawny.wallet.ui.theme.Dawny
 import app.dawny.wallet.ui.theme.findActivity
@@ -61,14 +69,23 @@ private fun Chevron() {
 }
 
 @Composable
-fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwork, actions: MainActions) {
+fun SettingsScreen(
+    container: AppContainer,
+    onBack: () -> Unit,
+    onWallets: () -> Unit,
+    onRevealSecret: () -> Unit,
+    onChangePin: () -> Unit,
+) {
+    val wallet = activeWallet(container) ?: return
+    val network = activeNetwork(container)
     val c = Dawny.colors
     val context = LocalContext.current
     val toast = LocalToast.current
     val scope = rememberCoroutineScope()
     val themeMode by container.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
     val biometricEnabled by container.settings.biometricEnabled.collectAsStateWithLifecycle(initialValue = false)
-    val agentKeySet by container.settings.agentKeySet.collectAsStateWithLifecycle(initialValue = false)
+    val agentCredits by container.agent.credits.collectAsStateWithLifecycle()
+    val chatCount = container.chats.chats.collectAsStateWithLifecycle().value.size
     val wallets by container.wallets.wallets.collectAsStateWithLifecycle()
     val biometricAvailable = remember { BiometricAuth.isAvailable(context) }
     var biometricBusy by remember { mutableStateOf(false) }
@@ -112,8 +129,14 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
         )
     }
 
-    Column(Modifier.fillMaxSize()) {
-        TabHeader("Settings")
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(c.background)
+            .statusBarsPadding()
+            .navigationBarsPadding(),
+    ) {
+        DawnyTopBar(onBack = onBack, title = "Settings")
         Column(
             Modifier
                 .fillMaxWidth()
@@ -126,7 +149,7 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
                     icon = Icons.Rounded.AccountBalanceWallet,
                     title = "Manage wallets",
                     subtitle = "${wallets.size} ${if (wallets.size == 1) "wallet" else "wallets"}  ·  add, rename or remove",
-                    onClick = actions.wallets,
+                    onClick = onWallets,
                 ) { Chevron() }
                 if (wallet.kind != WalletKind.WATCH_ONLY) {
                     Hairline(Modifier.padding(start = 66.dp))
@@ -134,7 +157,7 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
                         icon = Icons.Rounded.Key,
                         title = if (wallet.kind == WalletKind.HD) "Show recovery phrase" else "Show private key",
                         subtitle = "For ${wallet.name}  ·  needs your passcode",
-                        onClick = actions.revealSecret,
+                        onClick = onRevealSecret,
                     ) { Chevron() }
                 }
             }
@@ -156,7 +179,7 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
                     icon = Icons.Rounded.Password,
                     title = "Change passcode",
                     subtitle = "Re-encrypts your wallets with the new passcode",
-                    onClick = actions.changePin,
+                    onClick = onChangePin,
                 )
                 Hairline(Modifier.padding(start = 66.dp))
                 SettingsRow(
@@ -170,10 +193,22 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
             SettingsSection("AI agent") {
                 SettingsRow(
                     icon = Icons.Rounded.AutoAwesome,
-                    title = "OpenAI connection",
-                    subtitle = if (agentKeySet) "Connected  ·  key stored encrypted" else "Add your API key to use the agent",
-                    onClick = actions.agentSettings,
-                ) { Chevron() }
+                    title = "Dawny Agent",
+                    subtitle = agentCredits?.let { "${it.left} of ${it.limit} free messages left today" }
+                        ?: "Free daily messages, sent through the mixnet",
+                )
+                Hairline(Modifier.padding(start = 66.dp))
+                SettingsRow(
+                    icon = Icons.Rounded.DeleteOutline,
+                    title = "Delete all chats",
+                    subtitle = if (chatCount == 0) "No saved chats" else "$chatCount saved on this phone",
+                    onClick = {
+                        if (chatCount > 0) scope.launch {
+                            container.chats.deleteAll()
+                            toast.show("Chats deleted", ToastKind.Info)
+                        }
+                    },
+                )
             }
             VSpace(28.dp)
             SettingsSection("Appearance") {
@@ -210,6 +245,17 @@ fun SettingsTab(container: AppContainer, wallet: WalletAccount, network: ChainNe
                         Route.DIRECT -> "Direct until the Nym mixnet connects"
                         Route.BLOCKED -> "Strict mode: blocked until the mixnet connects"
                     },
+                )
+                Hairline(Modifier.padding(start = 66.dp))
+                SettingsRow(
+                    icon = Icons.Rounded.Policy,
+                    title = "Privacy policy",
+                    subtitle = "Opens in the Dawny browser, through the mixnet",
+                    onClick = {
+                        container.browserRequest.value = PRIVACY_POLICY_URL
+                        onBack()
+                    },
+                    trailing = { Chevron() },
                 )
                 Hairline(Modifier.padding(start = 66.dp))
                 SettingsRow(

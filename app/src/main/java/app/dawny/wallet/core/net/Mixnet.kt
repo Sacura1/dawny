@@ -1,6 +1,5 @@
 package app.dawny.wallet.core.net
 
-import app.dawny.wallet.data.SettingsRepository
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.concurrent.atomic.AtomicInteger
@@ -11,7 +10,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,29 +18,48 @@ import org.json.JSONObject
 /**
  * JNI bridge to the Rust Nym core (`libdawny_nym.so`, built from `nymcore/`). The core runs
  * a nym-smolmix tunnel and carries TLS + HTTP/1.1 through it, resolving DNS with
- * DNS-over-HTTPS inside the tunnel.
+ * DNS lookups inside the tunnel (UDP, with DNS-over-HTTPS as fallback).
  */
 object NymNative {
     /** False when the native library isn't packaged for this device's ABI. */
     val loaded: Boolean = runCatching { System.loadLibrary("dawny_nym") }.isSuccess
 
-    @JvmStatic external fun connect(timeoutMs: Int): String
+    /** Gives the core the app context it needs for Android's certificate checks. */
+    @JvmStatic external fun init(context: android.content.Context): Boolean
 
+    /**
+     * Opens the tunnel for one wallet ([wallet] is a label that stays on the phone; "" for
+     * none). Another wallet's tunnel is closed first, and the new one gets a fresh Nym
+     * identity and an exit the other wallets didn't use.
+     */
+    @JvmStatic external fun connect(timeoutMs: Int, wallet: String): String
+
+    /** Refused, without sending anything, when [wallet] isn't "" and isn't the tunnel's wallet. */
     @JvmStatic external fun request(
         method: String,
         url: String,
         headers: Array<String>,
         body: ByteArray?,
         timeoutMs: Int,
+        wallet: String,
     ): ByteArray
 
     @JvmStatic external fun disconnect()
 
     @JvmStatic external fun isConnected(): Boolean
 
+    /** Opens connections to these URLs' hosts in the background; returns at once. */
+    @JvmStatic external fun prewarm(urls: Array<String>)
+
+    /** One DNS round trip through the tunnel: false if the exit stopped answering. */
+    @JvmStatic external fun probe(timeoutMs: Int): Boolean
+
     /** Starts the local CONNECT proxy the in-app browser uses; returns its port. */
     @JvmStatic external fun startProxy(): Int
 }
+
+/** The core's message for a request refused because another wallet's tunnel is open. */
+internal const val OTHER_WALLET_REFUSAL = "This wallet's private route isn't open; the request wasn't sent"
 
 /** A request that failed inside the mixnet (as opposed to an HTTP error from the server). */
 class MixnetException(message: String?) : IOException(message)
@@ -62,9 +79,12 @@ class NymTransport(
                 add("Accept-Language"); add("en")
                 request.headers.forEach { (k, v) -> add(k); add(v) }
             }.toTypedArray()
+            val wallet = currentWalletLabel()
             val frame = try {
-                NymNative.request(method, url, headers, body, mixnetTimeout(request.timeoutMs))
+                NymNative.request(method, url, headers, body, request.mixnetTimeoutMs ?: mixnetTimeout(request.timeoutMs), wallet)
             } catch (e: IOException) {
+                // Refused before anything was sent: the tunnel itself is fine.
+                if (e.message == OTHER_WALLET_REFUSAL) throw OtherWalletRouteException()
                 onFailure()
                 throw MixnetException(e.message)
             }
@@ -128,6 +148,10 @@ data class MixnetStatus(
     val error: String? = null,
     val attempt: Int = 0,
     val nextRetryAt: Long? = null,
+    /** True when a tunnel was up earlier and Dawny is replacing it. */
+    val rerouting: Boolean = false,
+    /** True while the tunnel is being replaced because the user switched wallets. */
+    val switchingWallet: Boolean = false,
 )
 
 /**
@@ -137,40 +161,169 @@ data class MixnetStatus(
  */
 class MixnetController(
     private val net: NetworkClient,
-    private val settings: SettingsRepository,
+    private val context: android.content.Context,
     private val scope: CoroutineScope,
 ) {
     private val _status = MutableStateFlow(
-        MixnetStatus(if (NymNative.loaded) MixnetState.CONNECTING else MixnetState.UNAVAILABLE),
+        // Assume the core is there; start() finds out off the main thread (the library is large).
+        MixnetStatus(MixnetState.CONNECTING),
     )
     val status: StateFlow<MixnetStatus> = _status.asStateFlow()
 
+    /**
+     * What the screens show. Same as [status], except that a working tunnel being replaced
+     * keeps showing as connected for a few seconds, so a quick switch doesn't flash.
+     * Routing always follows [status]: during those seconds requests wait, never go direct.
+     */
+    private val _shown = MutableStateFlow(_status.value)
+    val shown: StateFlow<MixnetStatus> = _shown.asStateFlow()
+    private var graceJob: Job? = null
+    @Volatile private var everConnected = false
+
     private var job: Job? = null
+
+    /**
+     * The wallet the tunnel is for (its lowercase address), "" before any wallet exists.
+     * Each wallet gets its own tunnel; see [useWallet].
+     */
+    @Volatile private var wallet = ""
+
+    /** The wallet (lowercase address) the tunnel is for, or "" before any wallet exists. */
+    val currentWallet: String get() = wallet
+
+    private val _routes = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** The exit gateway each wallet's latest tunnel used this session, by wallet. */
+    val routes: StateFlow<Map<String, String>> = _routes.asStateFlow()
     private val consecutiveFailures = AtomicInteger()
+    private val lastSuccess = java.util.concurrent.atomic.AtomicLong()
+    private val checking = java.util.concurrent.atomic.AtomicBoolean()
+    private var watchdog: Job? = null
     private val transport = NymTransport(
-        onSuccess = { consecutiveFailures.set(0) },
+        onSuccess = {
+            consecutiveFailures.set(0)
+            lastSuccess.set(System.currentTimeMillis())
+        },
         onFailure = {
-            if (consecutiveFailures.incrementAndGet() >= FAILURES_BEFORE_RECONNECT) reconnect()
+            // Requests cut off while a tunnel is being replaced say nothing about the new one.
+            if (_status.value.state != MixnetState.CONNECTED) return@NymTransport
+            if (consecutiveFailures.incrementAndGet() >= FAILURES_BEFORE_RECONNECT) {
+                reconnect()
+            } else {
+                checkTunnel()
+            }
         },
     )
 
-    fun start() {
-        if (!NymNative.loaded) {
-            publish(MixnetStatus(MixnetState.UNAVAILABLE))
-            return
-        }
-        scope.launch {
-            settings.mixnetEnabled.distinctUntilChanged().collect { enabled ->
-                if (enabled) connectLoop() else stop()
+    /**
+     * Exits sometimes stop answering without an error. A failed request (or a quiet spell)
+     * triggers one quick round trip through the tunnel; no answer means a new tunnel now,
+     * instead of after several 45-second timeouts.
+     */
+    private fun checkTunnel() {
+        if (_status.value.state != MixnetState.CONNECTED || !checking.compareAndSet(false, true)) return
+        scope.launch(Dispatchers.IO) {
+            try {
+                // The probe is one small UDP lookup; on a busy tunnel a single one can get lost.
+                // Ask twice before tearing down a tunnel that may be carrying a page's traffic.
+                val alive = (1..2).any {
+                    _status.value.state != MixnetState.CONNECTED ||
+                        runCatching { NymNative.probe(PROBE_TIMEOUT_MS) }.getOrDefault(false)
+                }
+                if (!alive && _status.value.state == MixnetState.CONNECTED) reconnect()
+            } finally {
+                checking.set(false)
             }
         }
     }
 
+    /** Traffic seen outside the wallet's own requests (the browser's pages) also proves the tunnel works. */
+    fun noteTraffic() {
+        if (_status.value.state == MixnetState.CONNECTED) lastSuccess.set(System.currentTimeMillis())
+    }
+
+    private fun startWatchdog() {
+        watchdog?.cancel()
+        watchdog = scope.launch(Dispatchers.IO) {
+            while (isActive) {
+                delay(WATCHDOG_INTERVAL_MS)
+                if (_status.value.state != MixnetState.CONNECTED) break
+                // Only check when nothing has gone through recently; live traffic is proof enough.
+                if (System.currentTimeMillis() - lastSuccess.get() > WATCHDOG_INTERVAL_MS) checkTunnel()
+            }
+        }
+    }
+
+    /**
+     * Points the tunnel at [address]'s wallet. Switching to another wallet closes the
+     * current tunnel and opens a new one with a fresh Nym identity and a different exit,
+     * so the network never sees two wallets use the same route. Until it is up, that
+     * wallet's requests wait; the other wallet's requests are refused, not sent.
+     */
+    fun useWallet(address: String) {
+        val label = address.lowercase()
+        if (label == wallet) return
+        val first = wallet.isEmpty()
+        wallet = label
+        if (!NymNative.loaded || _status.value.state == MixnetState.UNAVAILABLE) return
+        // The very first wallet takes over a tunnel opened before it existed: nothing on it
+        // belonged to any wallet. Any later switch builds a new one.
+        if (!first) publish(MixnetStatus(MixnetState.CONNECTING, rerouting = everConnected, switchingWallet = true))
+        if (started) connectLoop()
+    }
+
+    @Volatile private var started = false
+
+    fun start() {
+        scope.launch(Dispatchers.IO) {
+            // Loading the native library takes a moment; never do it on the main thread.
+            if (!NymNative.loaded) {
+                publish(MixnetStatus(MixnetState.UNAVAILABLE))
+                return@launch
+            }
+            val ready = runCatching { NymNative.init(context.applicationContext) }
+            if (ready.getOrDefault(false)) {
+                started = true
+                connectLoop()
+            } else {
+                publish(
+                    MixnetStatus(
+                        MixnetState.ERROR,
+                        error = ready.exceptionOrNull()?.message ?: "Couldn't set up the mixnet core",
+                    ),
+                )
+            }
+        }
+    }
+
+    private var directJob: Job? = null
+
+    /**
+     * Lets requests go direct for [durationMs] while the mixnet is down. The user asks for
+     * this explicitly; it ends by itself, or as soon as the tunnel connects.
+     */
+    fun allowDirect(durationMs: Long = DIRECT_WINDOW_MS) {
+        val until = System.currentTimeMillis() + durationMs
+        net.setDirectUntil(until)
+        directJob?.cancel()
+        directJob = scope.launch {
+            delay(durationMs)
+            net.setDirectUntil(0)
+        }
+    }
+
+    fun endDirect() {
+        directJob?.cancel()
+        directJob = null
+        net.setDirectUntil(0)
+    }
+
     /** Tears the tunnel down and builds a fresh one. */
     fun reconnect() {
-        if (!NymNative.loaded) return
+        if (_status.value.state == MixnetState.UNAVAILABLE) return
         consecutiveFailures.set(0)
         scope.launch(Dispatchers.IO) {
+            if (!NymNative.loaded) return@launch
             runCatching { NymNative.disconnect() }
             connectLoop()
         }
@@ -178,12 +331,13 @@ class MixnetController(
 
     /** Called when the app returns to the foreground: rebuild the tunnel if it died. */
     fun ensureConnected() {
-        val current = _status.value
-        if (!NymNative.loaded || current.state == MixnetState.OFF) return
-        if (current.state == MixnetState.CONNECTED && !runCatching { NymNative.isConnected() }.getOrDefault(false)) {
-            reconnect()
-        } else if (current.state == MixnetState.ERROR) {
-            connectLoop()
+        when (_status.value.state) {
+            MixnetState.CONNECTED -> scope.launch(Dispatchers.IO) {
+                if (!runCatching { NymNative.isConnected() }.getOrDefault(false)) reconnect()
+            }
+            MixnetState.ERROR -> connectLoop()
+            // Still starting, or nothing to connect: leave it alone.
+            else -> Unit
         }
     }
 
@@ -191,14 +345,25 @@ class MixnetController(
         job?.cancel()
         job = scope.launch(Dispatchers.IO) {
             var attempt = 0
+            val label = wallet
+            val switching = _status.value.switchingWallet
             while (isActive) {
                 attempt++
-                publish(MixnetStatus(MixnetState.CONNECTING, attempt = attempt))
-                val result = runCatching { NymNative.connect(CONNECT_TIMEOUT_MS) }
+                publish(MixnetStatus(MixnetState.CONNECTING, attempt = attempt, rerouting = everConnected, switchingWallet = switching))
+                val result = runCatching { NymNative.connect(CONNECT_TIMEOUT_MS, label) }
+                // Replaced while the core was connecting (the user switched wallets again).
+                if (!isActive || label != wallet) return@launch
                 val info = result.getOrNull()?.let(::parseInfo)
                 if (info != null) {
+                    everConnected = true
                     consecutiveFailures.set(0)
+                    lastSuccess.set(System.currentTimeMillis())
+                    if (label.isNotEmpty()) _routes.value = _routes.value + (label to info.exitGateway)
                     publish(MixnetStatus(MixnetState.CONNECTED, info = info))
+                    // The tunnel usually comes up while the lock screen shows: open the
+                    // first connections now so balances and prices load right after unlock.
+                    runCatching { NymNative.prewarm(PREWARM_URLS) }
+                    startWatchdog()
                     return@launch
                 }
                 val wait = backoff(attempt)
@@ -209,6 +374,8 @@ class MixnetController(
                         error = message,
                         attempt = attempt,
                         nextRetryAt = System.currentTimeMillis() + wait,
+                        rerouting = everConnected,
+                        switchingWallet = switching,
                     ),
                 )
                 delay(wait)
@@ -216,15 +383,32 @@ class MixnetController(
         }
     }
 
-    private suspend fun stop() {
-        job?.cancel()
-        withContext(Dispatchers.IO) { runCatching { NymNative.disconnect() } }
-        publish(MixnetStatus(MixnetState.OFF))
+    private fun publish(status: MixnetStatus) {
+        if (status.state == MixnetState.CONNECTED) endDirect()
+        _status.value = status
+        net.attachMixnet(if (status.state == MixnetState.CONNECTED) transport else null, status.state, wallet)
+        updateShown(status)
     }
 
-    private fun publish(status: MixnetStatus) {
-        _status.value = status
-        net.attachMixnet(if (status.state == MixnetState.CONNECTED) transport else null, status.state)
+    @Synchronized
+    private fun updateShown(status: MixnetStatus) {
+        when {
+            status.state == MixnetState.CONNECTED || _shown.value.state != MixnetState.CONNECTED -> {
+                graceJob?.cancel()
+                graceJob = null
+                _shown.value = status
+            }
+            // A working tunnel just went away: give its replacement a moment first.
+            graceJob == null -> graceJob = scope.launch {
+                delay(REROUTE_GRACE_MS)
+                synchronized(this@MixnetController) {
+                    graceJob = null
+                    _shown.value = _status.value
+                }
+            }
+            // Still within the grace period; it ends by showing the latest status.
+            else -> Unit
+        }
     }
 
     private fun parseInfo(json: String): MixnetInfo? = runCatching {
@@ -239,8 +423,17 @@ class MixnetController(
     }.getOrNull()
 
     private companion object {
-        const val CONNECT_TIMEOUT_MS = 120_000
+        const val CONNECT_TIMEOUT_MS = 300_000
+        const val DIRECT_WINDOW_MS = 10 * 60_000L
         const val FAILURES_BEFORE_RECONNECT = 4
+        const val PROBE_TIMEOUT_MS = 20_000
+        const val REROUTE_GRACE_MS = 8_000L
+        val PREWARM_URLS = arrayOf(
+            app.dawny.wallet.core.chain.ChainNetwork.BSC.rpcUrls.first(),
+            "https://api.coingecko.com",
+            "https://data-api.binance.vision",
+        )
+        const val WATCHDOG_INTERVAL_MS = 60_000L
 
         fun backoff(attempt: Int): Long = when (attempt) {
             1 -> 5_000L

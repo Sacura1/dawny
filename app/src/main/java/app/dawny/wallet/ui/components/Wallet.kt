@@ -215,6 +215,7 @@ fun DawnySheet(
         Column(
             Modifier
                 .fillMaxWidth()
+                .clearFocusOnTap()
                 .navigationBarsPadding()
                 .padding(bottom = 16.dp),
         ) {

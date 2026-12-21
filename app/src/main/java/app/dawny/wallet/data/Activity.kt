@@ -1,5 +1,7 @@
 package app.dawny.wallet.data
 
+import app.dawny.wallet.core.net.forWallet
+import app.dawny.wallet.core.net.OtherWalletRouteException
 import android.util.AtomicFile
 import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.chain.JsonRpcClient
@@ -180,7 +182,14 @@ class ActivityRepository(
                 val record = find(hash) ?: return@launch
                 if (record.status != TxStatus.PENDING) return@launch
                 val network = record.network ?: return@launch
-                val receipt = runCatching { rpc.receipt(network, hash) }.getOrNull()
+                // Asked through the sending wallet's own tunnel; while another wallet's is
+                // open the check waits, rather than tie the two wallets together.
+                val answer = runCatching { forWallet(record.from) { rpc.receipt(network, hash) } }
+                if (answer.exceptionOrNull() is OtherWalletRouteException) {
+                    delay(6_000)
+                    continue
+                }
+                val receipt = answer.getOrNull()
                 if (receipt != null) {
                     val fee = receipt.effectiveGasPrice?.let { receipt.gasUsed.multiply(it) }
                     mutate { list ->

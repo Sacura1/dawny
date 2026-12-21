@@ -122,8 +122,9 @@ fun TokenDetailScreen(
     val hasChart = remember(token) { container.prices.hasChart(token) }
     LaunchedEffect(token.key, range) {
         if (!hasChart) return@LaunchedEffect
-        chart = null
-        chart = runCatching { container.prices.chart(token, range) }.getOrDefault(emptyList())
+        // Show the last chart at once (if there is one) and update it quietly.
+        chart = container.prices.cachedChart(token, range)
+        chart = runCatching { container.prices.chart(token, range) }.getOrDefault(chart ?: emptyList())
     }
     LaunchedEffect(wallet.address, network, holding == null) {
         if (!portfolio.loaded || holding == null) container.portfolio.refresh(wallet.address, network)

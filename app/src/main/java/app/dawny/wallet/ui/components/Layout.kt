@@ -1,5 +1,8 @@
 package app.dawny.wallet.ui.components
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.composed
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -162,5 +165,20 @@ fun SecureContent() {
         val window = view.context.findActivity()?.window
         window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
+    }
+}
+
+/**
+ * Tapping anywhere that isn't a text field or a control clears focus, which closes the
+ * keyboard. Taps that a child handles (fields, buttons) and scroll drags are left alone.
+ */
+fun Modifier.clearFocusOnTap(): Modifier = composed {
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    pointerInput(Unit) {
+        detectTapGestures(onTap = {
+            focus.clearFocus()
+            keyboard?.hide()
+        })
     }
 }

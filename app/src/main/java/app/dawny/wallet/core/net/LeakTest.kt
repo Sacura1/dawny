@@ -1,10 +1,14 @@
 package app.dawny.wallet.core.net
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class CheckResult { PASS, WARN, FAIL }
 
@@ -29,6 +33,7 @@ data class LeakReport(
  * 3. DNS for app traffic is resolved inside the tunnel,
  * 4. no app flow has gone direct since the tunnel came up,
  * 5. strict mode is guarding against fallback,
+ * 6. one wallet's requests can't travel another wallet's route,
  * plus the latency cost of the mixnet.
  */
 class LeakTest(
@@ -42,15 +47,36 @@ class LeakTest(
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running.asStateFlow()
 
+    /** What the running test is doing, when it's more than the usual few seconds. */
+    private val _stage = MutableStateFlow<String?>(null)
+    val stage: StateFlow<String?> = _stage.asStateFlow()
+
     suspend fun run(): LeakReport {
         _running.value = true
         try {
-            val status = mixnet.status.value
+            var status = mixnet.status.value
             val connected = status.state == MixnetState.CONNECTED
-            val (direct, viaMixnet) = coroutineScope {
+            var (direct, viaMixnet) = coroutineScope {
                 val d = async { runCatching { trace { net.probeDirect(TRACE_URL) } }.getOrNull() }
                 val m = async { if (connected) runCatching { trace { net.probeMixnet(TRACE_URL) } } else null }
                 d.await() to m.await()
+            }
+            // Mixnet exits are run by independent operators, and now and then one stops
+            // answering. Don't report that as a problem: move to a new route, as the app
+            // would anyway, and check again there.
+            if (connected && viaMixnet?.isFailure == true && viaMixnet.exceptionOrNull() is MixnetException) {
+                _stage.value = "The exit didn't answer. Building a new route…"
+                val before = status.info?.connectedAt
+                mixnet.reconnect()
+                val fresh = withTimeoutOrNull(REROUTE_WAIT_MS) {
+                    mixnet.status.first { it.state == MixnetState.CONNECTED && it.info?.connectedAt != before }
+                }
+                if (fresh != null) {
+                    _stage.value = "Checking again on the new route…"
+                    status = fresh
+                    viaMixnet = runCatching { trace { net.probeMixnet(TRACE_URL) } }
+                    if (direct == null) direct = runCatching { trace { net.probeDirect(TRACE_URL) } }.getOrNull()
+                }
             }
             val mixnetVantage = viaMixnet?.getOrNull()
             val checks = buildList {
@@ -82,10 +108,14 @@ class LeakTest(
                 )
                 add(
                     when {
+                        // A timeout means the check couldn't run, not that anything leaked:
+                        // the request never left the mixnet.
                         mixnetVantage == null -> LeakCheck(
                             "Your IP address is hidden",
-                            viaMixnet?.exceptionOrNull()?.message ?: "Couldn't reach the test site through the mixnet",
-                            CheckResult.FAIL,
+                            "Not verified: the test site didn't answer through the mixnet" +
+                                (viaMixnet?.exceptionOrNull()?.message?.let { " ($it)" } ?: "") +
+                                ". Nothing was sent outside it.",
+                            CheckResult.WARN,
                         )
                         direct == null -> LeakCheck(
                             "Your IP address is hidden",
@@ -108,7 +138,7 @@ class LeakTest(
                     if (mixnetVantage != null) {
                         LeakCheck(
                             "DNS stays inside the tunnel",
-                            "Host names are looked up with DNS-over-HTTPS through the mixnet, never by your phone or carrier",
+                            "Host names are looked up inside the mixnet tunnel, never by your phone or carrier",
                             CheckResult.PASS,
                         )
                     } else {
@@ -140,16 +170,21 @@ class LeakTest(
                     },
                 )
                 add(
-                    if (net.strict.value) {
-                        LeakCheck("No fallback to direct", "Strict mode blocks every request if the mixnet drops", CheckResult.PASS)
+                    if (!net.directAllowed()) {
+                        LeakCheck(
+                            "No fallback to direct",
+                            "If the mixnet drops, requests wait for it or are blocked. Nothing goes direct on its own.",
+                            CheckResult.PASS,
+                        )
                     } else {
                         LeakCheck(
                             "No fallback to direct",
-                            "If the mixnet drops, Dawny falls back to direct connections. Turn on strict mode to prevent it.",
+                            "You allowed direct connections for a few minutes. They end when the mixnet reconnects.",
                             CheckResult.WARN,
                         )
                     },
                 )
+                add(walletSeparation(connected))
                 if (direct != null && mixnetVantage != null) {
                     add(
                         LeakCheck(
@@ -164,7 +199,35 @@ class LeakTest(
             _last.value = report
             return report
         } finally {
+            _stage.value = null
             _running.value = false
+        }
+    }
+
+    /**
+     * Asks the Nym core to send a request on behalf of a wallet that doesn't own the open
+     * tunnel. The core must refuse it before anything leaves the phone; that is what keeps
+     * one wallet's traffic off another wallet's route.
+     */
+    private suspend fun walletSeparation(connected: Boolean): LeakCheck {
+        val title = "Wallets can't be linked"
+        if (!connected) return LeakCheck(title, "Not verified: the tunnel isn't up", CheckResult.WARN)
+        val attempt = withContext(Dispatchers.IO) {
+            runCatching { NymNative.request("GET", TRACE_URL, emptyArray(), null, 5_000, PROBE_WALLET) }
+        }
+        val refusal = attempt.exceptionOrNull()?.message
+        return when {
+            refusal == OTHER_WALLET_REFUSAL -> LeakCheck(
+                title,
+                "Each wallet has its own Nym identity and exit. A request for another wallet was refused on this route before anything was sent.",
+                CheckResult.PASS,
+            )
+            attempt.isSuccess -> LeakCheck(
+                title,
+                "A request for another wallet went out on this wallet's route",
+                CheckResult.FAIL,
+            )
+            else -> LeakCheck(title, "Not verified: ${refusal ?: "the core didn't answer"}", CheckResult.WARN)
         }
     }
 
@@ -181,7 +244,15 @@ class LeakTest(
     }
 
     companion object {
-        const val TRACE_URL = "https://www.cloudflare.com/cdn-cgi/trace"
+        // Cloudflare's trace page reports the address it sees. Served from the DNS-over-HTTPS
+        // host, it reuses the tunnel's existing connection instead of a fresh TLS handshake.
+        const val TRACE_URL = "https://cloudflare-dns.com/cdn-cgi/trace"
+
+        /** Building a route usually takes 10 to 30 seconds. */
+        private const val REROUTE_WAIT_MS = 90_000L
+
+        /** A wallet label no real wallet has (real ones are addresses). */
+        private const val PROBE_WALLET = "leak-test"
 
         /** Shows enough of an address to compare, not enough to identify. */
         fun mask(ip: String): String = if (':' in ip) {
