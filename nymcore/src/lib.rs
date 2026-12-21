@@ -55,6 +55,10 @@ pub struct Core {
     dns: Mutex<HashMap<String, (IpAddr, Instant)>>,
     /// One lookup per host at a time: parallel requests for the same host share it.
     lookups: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// UDP lookups in a row that got no answer. Some exits drop DNS over UDP; after a
+    /// couple of misses this tunnel goes straight to DNS-over-HTTPS instead of waiting
+    /// out every UDP lookup first.
+    udp_dns_misses: AtomicU64,
 }
 
 /// Result of a request carried through the mixnet.
@@ -216,15 +220,25 @@ impl Core {
         let started = Instant::now();
 
         // Plain DNS over UDP inside the tunnel takes one round trip through the mixnet;
-        // DNS-over-HTTPS needs a TCP and TLS handshake first, so it is only the fallback.
-        // Either way the query leaves from the exit gateway, never from the phone.
-        match self.resolve_udp(host).await {
-            Ok((ip, ttl)) => {
-                self.remember(host, ip, ttl);
-                tracing::info!("resolved {host} over UDP in {} ms", started.elapsed().as_millis());
-                return Ok(ip);
+        // DNS-over-HTTPS needs a TCP and TLS handshake first, so it is only the fallback,
+        // unless this exit has stopped answering UDP lookups. Either way the query leaves
+        // from the exit gateway, never from the phone.
+        if self.udp_dns_misses.load(Ordering::Relaxed) < UDP_DNS_MISSES_BEFORE_HTTPS {
+            match self.resolve_udp(host).await {
+                Ok((ip, ttl)) => {
+                    self.udp_dns_misses.store(0, Ordering::Relaxed);
+                    self.remember(host, ip, ttl);
+                    tracing::info!("resolved {host} over UDP in {} ms", started.elapsed().as_millis());
+                    return Ok(ip);
+                }
+                Err(e) => {
+                    let misses = self.udp_dns_misses.fetch_add(1, Ordering::Relaxed) + 1;
+                    tracing::warn!("UDP lookup of {host} failed ({e}); trying DNS-over-HTTPS");
+                    if misses == UDP_DNS_MISSES_BEFORE_HTTPS {
+                        tracing::warn!("this exit isn't answering UDP lookups; using DNS-over-HTTPS from now on");
+                    }
+                }
             }
-            Err(e) => tracing::warn!("UDP lookup of {host} failed ({e}); trying DNS-over-HTTPS"),
         }
 
         let mut last_error = String::from("no answer");
@@ -475,7 +489,9 @@ const POOL_IDLE: Duration = Duration::from_secs(90);
 const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Time to wait for a DNS answer over UDP through the mixnet, from either resolver.
-const UDP_DNS_TIMEOUT: Duration = Duration::from_secs(12);
+const UDP_DNS_TIMEOUT: Duration = Duration::from_secs(8);
+/// UDP lookups in a row without an answer before a tunnel switches to DNS-over-HTTPS.
+const UDP_DNS_MISSES_BEFORE_HTTPS: u64 = 2;
 /// No answer from the first resolver by then: ask both (see `resolve_udp`).
 const DNS_HEDGE: Duration = Duration::from_millis(2500);
 
@@ -716,6 +732,7 @@ pub async fn connect(timeout: Duration, identity: &str) -> Result<String, String
         pool: Mutex::new(HashMap::new()),
         dns: Mutex::new(HashMap::new()),
         lookups: Mutex::new(HashMap::new()),
+        udp_dns_misses: AtomicU64::new(0),
     });
     tracing::info!("connected in {} ms ({launched} exits tried)", started.elapsed().as_millis());
     let info = core.info_json();
@@ -880,6 +897,10 @@ pub async fn start_proxy() -> Result<u16, String> {
 /// How long a browser request waits for the app to bring a new tunnel up.
 const PROXY_RECONNECT_WAIT: Duration = Duration::from_secs(30);
 
+/// Time for one browser connection's lookup and TCP handshake through the tunnel. A
+/// handshake that stalls (a lost packet) rarely recovers; a fresh one usually goes through.
+const PROXY_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+
 /// The live tunnel, waiting up to `wait` while there is none (or only `not`, the one that failed).
 async fn tunnel_within(wait: Duration, not: Option<&Arc<Core>>) -> Option<Arc<Core>> {
     let deadline = Instant::now() + wait;
@@ -947,20 +968,39 @@ async fn proxy_connection(mut client: tokio::net::TcpStream) -> Result<(), Strin
         Some((h, p)) => (h.trim_matches(|c| c == '[' || c == ']').to_string(), p.parse::<u16>().unwrap_or(443)),
         None => (target.clone(), 443),
     };
-    let mut attempt = 0;
+    let mut moved = false;
+    let mut stalls = 0;
+    let opening = Instant::now();
     let mut upstream = loop {
-        match open_upstream(&core, &host, port).await {
-            Ok(stream) => break stream,
-            Err(e) => {
-                attempt += 1;
+        match tokio::time::timeout(PROXY_OPEN_TIMEOUT, open_upstream(&core, &host, port)).await {
+            Ok(Ok(stream)) => {
+                let ms = opening.elapsed().as_millis();
+                if ms > 5_000 {
+                    tracing::info!("browser: {host} took {ms} ms to connect");
+                }
+                break stream;
+            }
+            Err(_) if stalls < 1 => {
+                stalls += 1;
+                tracing::warn!("browser: connecting to {host} stalled; retrying on a new connection");
+                continue;
+            }
+            failed => {
+                let e = match failed {
+                    Ok(Err(e)) => e,
+                    _ => format!("connecting to {host} through the mixnet timed out"),
+                };
                 // The tunnel this request used was torn down: try once more on the new one.
                 let replaced = current().map_or(true, |now| !Arc::ptr_eq(&now, &core));
-                if attempt == 1 && replaced {
+                if !moved && replaced {
                     if let Some(next) = tunnel_within(PROXY_RECONNECT_WAIT, Some(&core)).await {
+                        moved = true;
+                        stalls = 0;
                         core = next;
                         continue;
                     }
                 }
+                tracing::warn!("browser: couldn't reach {host} after {} ms: {e}", opening.elapsed().as_millis());
                 let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await;
                 return Err(e);
             }

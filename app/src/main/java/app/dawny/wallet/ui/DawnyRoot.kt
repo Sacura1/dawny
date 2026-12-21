@@ -142,6 +142,12 @@ private fun DawnyNavHost(container: AppContainer) {
     val start = remember { if (container.wallets.hasWallets()) Routes.UNLOCK else Routes.WELCOME }
     val onboarding: OnboardingViewModel = viewModel { OnboardingViewModel(container.walletService) }
     var sendPrefill by remember { mutableStateOf(SendPrefill(null)) }
+
+    /** Opens [url] in Dawny's own browser tab, through the mixnet, and leaves the screen it came from. */
+    fun openInBrowser(url: String) {
+        container.browserRequest.value = url
+        nav.popBackStack(Routes.MAIN, inclusive = false)
+    }
     var newPhrase by remember { mutableStateOf<List<String>?>(null) }
     // The phrase being backed up from the home screen, and the secret it belongs to.
     var backupWords by remember { mutableStateOf<List<String>?>(null) }
@@ -399,6 +405,10 @@ private fun DawnyNavHost(container: AppContainer) {
                     container.transfers.clear()
                     nav.navigate(Routes.tx(hash)) { popUpTo(Routes.MAIN) }
                 },
+                onExplore = { url ->
+                    container.transfers.clear()
+                    openInBrowser(url)
+                },
             )
         }
         composable(Routes.TX_DETAIL) { entry ->
@@ -406,6 +416,7 @@ private fun DawnyNavHost(container: AppContainer) {
                 container = container,
                 hash = entry.arguments?.getString("hash").orEmpty(),
                 onBack = { nav.popBackStack() },
+                onExplore = { url -> openInBrowser(url) },
             )
         }
         composable(Routes.RECEIVE) {

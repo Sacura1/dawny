@@ -154,6 +154,10 @@ import kotlinx.serialization.json.put
  * A site on the start page. [icon] is the site's own icon, shipped with the app so the
  * start page loads nothing; the first letter on [tint] stands in if there is none.
  */
+/** Browser connection failures within [FAILURE_WINDOW_MS] that get the route checked. */
+private const val FAILURES_BEFORE_CHECK = 3
+private const val FAILURE_WINDOW_MS = 30_000L
+
 /** Longest the loading line waits for a finished page to draw something. */
 private const val PAINT_WAIT_MS = 15_000L
 
@@ -234,6 +238,9 @@ fun BrowserScreen(
     val currentNetwork by rememberUpdatedState(network)
     val replies = remember { ConcurrentHashMap<String, JavaScriptReplyProxy>() }
     val seenHosts = remember { ConcurrentHashMap.newKeySet<String>() }
+    // Hosts that failed on this page (logged once each), and when recent failures happened.
+    val failedHosts = remember { ConcurrentHashMap.newKeySet<String>() }
+    val recentFailures = remember { ArrayDeque<Long>() }
     val siteOrigin = page?.let { origin(address.ifEmpty { it }) }
     val siteConnected = remember(siteOrigin, connections, pending) { siteOrigin != null && bridge.isConnected(siteOrigin, wallet.address) }
 
@@ -483,6 +490,7 @@ fun BrowserScreen(
                                     paintJob?.cancel()
                                     loading = true
                                     seenHosts.clear()
+                                    failedHosts.clear()
                                 }
 
                                 override fun onPageCommitVisible(view: WebView, url: String) {
@@ -501,6 +509,30 @@ fun BrowserScreen(
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                                    // Log what didn't load, so the traffic log shows it, and let enough
+                                    // failures in a short time get the route checked.
+                                    val failedHost = request.url.host
+                                    if (armed && failedHost != null && !isTracker(failedHost)) {
+                                        if (failedHosts.add(failedHost)) {
+                                            container.ledger.record(
+                                                LedgerEntry(
+                                                    container.ledger.nextId(), System.currentTimeMillis(), failedHost, Purpose.DAPP,
+                                                    Route.MIXNET, request.method ?: "GET", 0, 0, 0, false,
+                                                    error.description?.toString()?.removePrefix("net::")?.let { "Didn't load ($it)" }
+                                                        ?: "Didn't load",
+                                                ),
+                                            )
+                                        }
+                                        val now = System.currentTimeMillis()
+                                        recentFailures.addLast(now)
+                                        while (recentFailures.isNotEmpty() && now - recentFailures.first() > FAILURE_WINDOW_MS) {
+                                            recentFailures.removeFirst()
+                                        }
+                                        if (request.isForMainFrame || recentFailures.size >= FAILURES_BEFORE_CHECK) {
+                                            recentFailures.clear()
+                                            container.mixnet.noteBrowserFailures()
+                                        }
+                                    }
                                     if (request.isForMainFrame) {
                                         navFailed = true
                                         paintJob?.cancel()

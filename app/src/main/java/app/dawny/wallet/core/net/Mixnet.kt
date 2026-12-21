@@ -237,6 +237,13 @@ class MixnetController(
         }
     }
 
+    /**
+     * The browser's connections failed: check the route now, the same way a failed wallet
+     * request does, and replace it if it doesn't answer. A route that is bad for web pages
+     * would otherwise stay up as long as the wallet's own requests get through.
+     */
+    fun noteBrowserFailures() = checkTunnel()
+
     /** Traffic seen outside the wallet's own requests (the browser's pages) also proves the tunnel works. */
     fun noteTraffic() {
         if (_status.value.state == MixnetState.CONNECTED) lastSuccess.set(System.currentTimeMillis())

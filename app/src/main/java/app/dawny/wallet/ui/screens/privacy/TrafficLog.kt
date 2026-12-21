@@ -214,7 +214,7 @@ internal fun RequestSheet(entry: LedgerEntry, onDismiss: () -> Unit) {
                     "Result",
                     when {
                         entry.route == Route.BLOCKED -> "Not sent"
-                        entry.purpose == Purpose.DAPP -> "Loaded by the page"
+                        entry.purpose == Purpose.DAPP && entry.ok -> "Requested by the page"
                         entry.ok -> "Completed"
                         else -> "Didn't complete"
                     },
@@ -256,7 +256,7 @@ private fun Field(label: String, value: String, mono: Boolean = false, color: Co
 }
 
 internal val LedgerEntry.failed: Boolean
-    get() = !ok && route != Route.BLOCKED && purpose != Purpose.DAPP
+    get() = !ok && route != Route.BLOCKED
 
 /** The leak test's one deliberate direct request, made to learn the real address. */
 internal val LedgerEntry.isTestComparison: Boolean
@@ -279,6 +279,8 @@ internal fun LedgerEntry.routeTag(): Pair<String, Color> {
 private fun LedgerEntry.routeExplanation(): String = when {
     isTestComparison ->
         "The leak test sends this one request directly, on purpose, to learn your real address and compare it with what sites see through the mixnet."
+    route == Route.MIXNET && failed && purpose == Purpose.DAPP ->
+        "The page asked for this host through the Nym mixnet, but it didn't load. Nothing was sent outside the mixnet."
     route == Route.MIXNET && failed ->
         "Sent through the Nym mixnet but it didn't complete. It was not retried outside the mixnet."
     route == Route.MIXNET -> if (purpose == Purpose.DAPP) {

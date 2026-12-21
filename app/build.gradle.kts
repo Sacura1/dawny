@@ -14,8 +14,8 @@ android {
         applicationId = "app.dawny.wallet"
         minSdk = 28
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 6
+        versionName = "0.2.4"
         vectorDrawables { useSupportLibrary = true }
         // The Nym core is built for 64-bit ARM phones and x86_64 (emulators, Chromebooks).
         // Without it the wallet can't connect, so the Play bundle offers the app only to

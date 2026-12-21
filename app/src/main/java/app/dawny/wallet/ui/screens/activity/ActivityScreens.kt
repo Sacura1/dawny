@@ -198,7 +198,8 @@ fun TxRow(record: TxRecord, owner: String, compact: Boolean, onClick: () -> Unit
 }
 
 @Composable
-fun TxDetailScreen(container: AppContainer, hash: String, onBack: () -> Unit) {
+/** [onExplore] opens a URL in Dawny's own browser, so looking up a transaction stays in the mixnet. */
+fun TxDetailScreen(container: AppContainer, hash: String, onBack: () -> Unit, onExplore: (String) -> Unit) {
     val c = Dawny.colors
     val context = LocalContext.current
     val toast = LocalToast.current
@@ -230,7 +231,7 @@ fun TxDetailScreen(container: AppContainer, hash: String, onBack: () -> Unit) {
             if (network != null && !record.detected) {
                 DawnyButton(
                     "View on ${network.explorer.removePrefix("https://")}",
-                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(network.txUrl(record.hash)))) },
+                    onClick = { onExplore(network.txUrl(record.hash)) },
                     kind = ButtonKind.Secondary,
                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
                 )

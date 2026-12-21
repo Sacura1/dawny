@@ -519,7 +519,13 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
 
 /** Pending, success and failure in one screen, driven by the transfer's live phase. */
 @Composable
-fun TxStatusScreen(container: AppContainer, onDone: () -> Unit, onTryAgain: () -> Unit, onDetails: (String) -> Unit) {
+fun TxStatusScreen(
+    container: AppContainer,
+    onDone: () -> Unit,
+    onTryAgain: () -> Unit,
+    onDetails: (String) -> Unit,
+    onExplore: (String) -> Unit,
+) {
     val c = Dawny.colors
     val context = LocalContext.current
     val toast = LocalToast.current
@@ -626,7 +632,7 @@ fun TxStatusScreen(container: AppContainer, onDone: () -> Unit, onTryAgain: () -
                     }
                     HSpace(4.dp)
                     MiniIconButton(Icons.AutoMirrored.Rounded.OpenInNew, "Open in explorer") {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(draft.network.txUrl(hash))))
+                        onExplore(draft.network.txUrl(hash))
                     }
                 }
             }
