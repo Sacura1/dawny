@@ -1,6 +1,9 @@
 package app.dawny.wallet.ui.screens.browser
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.ui.res.painterResource
 import app.dawny.wallet.R
@@ -64,6 +67,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -154,12 +158,15 @@ import kotlinx.serialization.json.put
  * A site on the start page. [icon] is the site's own icon, shipped with the app so the
  * start page loads nothing; the first letter on [tint] stands in if there is none.
  */
-/** Browser connection failures within [FAILURE_WINDOW_MS] that get the route checked. */
-private const val FAILURES_BEFORE_CHECK = 3
-private const val FAILURE_WINDOW_MS = 30_000L
-
 /** Longest the loading line waits for a finished page to draw something. */
 private const val PAINT_WAIT_MS = 15_000L
+
+/** How long a page loads before [SlowLoadCard] explains the wait, and before it says more. */
+private const val SLOW_LOAD_MS = 3_000L
+private const val LONG_LOAD_MS = 75_000L
+
+/** How long [SlowLoadCard] stays once the page has drawn: some sites never finish loading. */
+private const val SETTLE_MS = 10_000L
 
 /**
  * True once the page has drawn real content (text, an image, an SVG or a canvas) and is
@@ -180,10 +187,8 @@ private data class Featured(
 
 private val featured = listOf(
     Featured("PancakeSwap", "Exchange", "https://pancake.xyz", Color(0xFF1FC7D4), R.drawable.dapp_pancakeswap),
-    Featured("Venus", "Lending", "https://app.venus.io", Color(0xFFF5B93A), R.drawable.dapp_venus),
     Featured("Lista DAO", "Staking", "https://lista.org", Color(0xFFE8C27A), R.drawable.dapp_lista),
     Featured("opBNB Bridge", "Bridge", "https://opbnb-bridge.bnbchain.org", Color(0xFFF0B90B), R.drawable.dapp_opbnb),
-    Featured("BscScan", "Explorer", "https://bscscan.com", Color(0xFF9AA4B2), R.drawable.dapp_bscscan),
 )
 
 /**
@@ -221,6 +226,11 @@ fun BrowserScreen(
     var canGoForward by remember { mutableStateOf(false) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var paintJob by remember { mutableStateOf<Job?>(null) }
+    // True once the page being opened has replaced the previous one.
+    var committed by remember { mutableStateOf(false) }
+    // True once a page has been on screen for a while, even if its last requests are pending.
+    var settled by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
     var routed by remember { mutableStateOf(false) }
     // True while the WebView's proxy is Dawny's mixnet proxy. While the tunnel is down that
     // proxy holds connections for a short while, then refuses them: nothing leaks direct.
@@ -238,9 +248,8 @@ fun BrowserScreen(
     val currentNetwork by rememberUpdatedState(network)
     val replies = remember { ConcurrentHashMap<String, JavaScriptReplyProxy>() }
     val seenHosts = remember { ConcurrentHashMap.newKeySet<String>() }
-    // Hosts that failed on this page (logged once each), and when recent failures happened.
+    // Hosts that failed on this page, logged once each.
     val failedHosts = remember { ConcurrentHashMap.newKeySet<String>() }
-    val recentFailures = remember { ArrayDeque<Long>() }
     val siteOrigin = page?.let { origin(address.ifEmpty { it }) }
     val siteConnected = remember(siteOrigin, connections, pending) { siteOrigin != null && bridge.isConnected(siteOrigin, wallet.address) }
 
@@ -299,8 +308,22 @@ fun BrowserScreen(
     fun startLoading() {
         paintJob?.cancel()
         loading = true
+        committed = false
         progress = 0f
         navFailed = false
+    }
+
+    suspend fun isPainted(view: WebView): Boolean = suspendCancellableCoroutine { cont ->
+        view.evaluateJavascript(PAINTED_JS) { result -> if (cont.isActive) cont.resume(result == "true") }
+    }
+
+    LaunchedEffect(loading, committed, webView) {
+        settled = false
+        val view = webView
+        if (!loading || !committed || view == null) return@LaunchedEffect
+        while (!isPainted(view)) delay(1_000)
+        delay(SETTLE_MS)
+        settled = true
     }
 
     /**
@@ -312,10 +335,7 @@ fun BrowserScreen(
         paintJob = scope.launch {
             val until = System.currentTimeMillis() + PAINT_WAIT_MS
             while (System.currentTimeMillis() < until) {
-                val painted = suspendCancellableCoroutine { cont ->
-                    view.evaluateJavascript(PAINTED_JS) { result -> if (cont.isActive) cont.resume(result == "true") }
-                }
-                if (painted) break
+                if (isPainted(view)) break
                 delay(250)
             }
             loading = false
@@ -349,6 +369,7 @@ fun BrowserScreen(
             toast.show("Enter a site address, like pancake.xyz", ToastKind.Info)
             return
         }
+        focus.clearFocus()
         address = url
         failure = null
         startLoading()
@@ -489,11 +510,13 @@ fun BrowserScreen(
                                     if (!navFailed) address = url
                                     paintJob?.cancel()
                                     loading = true
+                                    committed = false
                                     seenHosts.clear()
                                     failedHosts.clear()
                                 }
 
                                 override fun onPageCommitVisible(view: WebView, url: String) {
+                                    committed = true
                                     if (!navFailed) failure = null
                                 }
 
@@ -509,8 +532,7 @@ fun BrowserScreen(
                                 }
 
                                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                                    // Log what didn't load, so the traffic log shows it, and let enough
-                                    // failures in a short time get the route checked.
+                                    // Log what didn't load, so the traffic log shows it.
                                     val failedHost = request.url.host
                                     if (armed && failedHost != null && !isTracker(failedHost)) {
                                         if (failedHosts.add(failedHost)) {
@@ -523,15 +545,11 @@ fun BrowserScreen(
                                                 ),
                                             )
                                         }
-                                        val now = System.currentTimeMillis()
-                                        recentFailures.addLast(now)
-                                        while (recentFailures.isNotEmpty() && now - recentFailures.first() > FAILURE_WINDOW_MS) {
-                                            recentFailures.removeFirst()
-                                        }
-                                        if (request.isForMainFrame || recentFailures.size >= FAILURES_BEFORE_CHECK) {
-                                            recentFailures.clear()
-                                            container.mixnet.noteBrowserFailures()
-                                        }
+                                        // Only the page itself failing gets the route checked: heavy dApps
+                                        // often have parts that fail on their own (hosts that don't
+                                        // exist, requests the page aborts), and a check that replaces a
+                                        // working route restarts everything loading through it.
+                                        if (request.isForMainFrame) container.mixnet.noteBrowserFailures()
                                     }
                                     if (request.isForMainFrame) {
                                         navFailed = true
@@ -589,6 +607,11 @@ fun BrowserScreen(
                 )
             }
             if (reconnecting) ReconnectingPill(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
+            SlowLoadCard(
+                loading = loading,
+                visible = showPage && routed && failure == null && !settled,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp),
+            )
             failure?.let { reason ->
                 if (showPage) {
                     // Stays up while retrying, so the old error page never shows through.
@@ -987,6 +1010,59 @@ private fun ReconnectingPill(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Says why a page is slow, so people wait instead of giving up. Quick loads never show it,
+ * and it sits at the bottom so a half-drawn page stays visible.
+ */
+@Composable
+private fun SlowLoadCard(loading: Boolean, visible: Boolean, modifier: Modifier = Modifier) {
+    val c = Dawny.colors
+    var shown by remember { mutableStateOf(false) }
+    var long by remember { mutableStateOf(false) }
+    LaunchedEffect(loading) {
+        shown = false
+        if (!loading) return@LaunchedEffect
+        long = false
+        delay(SLOW_LOAD_MS)
+        shown = true
+        delay(LONG_LOAD_MS - SLOW_LOAD_MS)
+        long = true
+    }
+    AnimatedVisibility(visible = shown && visible, modifier = modifier, enter = fadeIn(), exit = fadeOut()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .background(c.surfaceRaised, RoundedCornerShape(18.dp))
+                .border(1.dp, c.border, RoundedCornerShape(18.dp))
+                .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = c.brand)
+            HSpace(14.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (long) "Still loading" else "Loading through the mixnet",
+                    style = Dawny.type.bodySmall,
+                    color = c.textPrimary,
+                )
+                VSpace(2.dp)
+                Text(
+                    if (long) {
+                        "This one is taking longer than usual. You can keep waiting, or reload from the menu."
+                    } else {
+                        "It hides your IP address from the site, so a first visit can take a minute or so."
+                    },
+                    style = Dawny.type.caption,
+                    color = c.textTertiary,
+                )
+            }
+            IconButton(onClick = { shown = false }) {
+                Icon(Icons.Rounded.Close, "Hide", tint = c.textTertiary, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
 @Composable
 private fun PageError(reason: String, retrying: Boolean, onRetry: () -> Unit) {
     Box(
@@ -1051,7 +1127,7 @@ private fun friendlyError(description: String?): String {
     }
 }
 
-/** "app.venus.io" for "https://app.venus.io/#/core-pool": what most people need to see. */
+/** "lista.org" for "https://lista.org/#/staking": what most people need to see. */
 private fun displayHost(url: String): String = Uri.parse(url).host?.removePrefix("www.") ?: url
 
 @Composable

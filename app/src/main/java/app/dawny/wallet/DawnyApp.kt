@@ -40,6 +40,8 @@ class DawnyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Debug builds only: lets Chrome's DevTools inspect the in-app browser while testing.
+        if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         container = AppContainer(this)
         ProcessLifecycleOwner.get().lifecycle.addObserver(AutoLock(container.session))
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {

@@ -56,12 +56,18 @@ async fn main() {
     if let (Some(ms), Some(every)) = (env_num("BENCH_ACK_MS"), env_num("BENCH_ACK_EVERY")) {
         dawny_nym::set_ack_tuning(Duration::from_millis(ms), every as u32);
     }
+    if std::env::var("BENCH_BUNDLE").is_ok_and(|v| v == "0") {
+        nym_smolmix::set_bundling(false);
+    }
     if let Some(n) = env_num("BENCH_SURBS") {
-        nym_sdk::dawny_tuning::set_reply_surbs(n as u32);
+        dawny_nym::set_reply_surbs(n as u32);
     }
     let rounds = env_num("BENCH_ROUNDS").unwrap_or(2);
     println!(
-        "config: gap_ms={:?} surbs={:?}",
+        "config: bundle={:?} ack={:?}/{:?} gap_ms={:?} surbs={:?}",
+        std::env::var("BENCH_BUNDLE").ok(),
+        env_num("BENCH_ACK_MS"),
+        env_num("BENCH_ACK_EVERY"),
         env_num("BENCH_GAP_MS"),
         env_num("BENCH_SURBS")
     );

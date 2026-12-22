@@ -59,6 +59,9 @@ pub struct Core {
     /// couple of misses this tunnel goes straight to DNS-over-HTTPS instead of waiting
     /// out every UDP lookup first.
     udp_dns_misses: AtomicU64,
+    /// Hosts a resolver said have no IPv4 address, until when to keep believing it. Pages
+    /// keep asking for such hosts; each lookup would cost a mixnet round trip.
+    missing: Mutex<HashMap<String, Instant>>,
 }
 
 /// Result of a request carried through the mixnet.
@@ -206,6 +209,9 @@ impl Core {
         if let Some(ip) = self.cached(host) {
             return Ok(ip);
         }
+        if self.known_missing(host) {
+            return Err(format!("{host} has no IPv4 address"));
+        }
         let gate = self
             .lookups
             .lock()
@@ -217,6 +223,9 @@ impl Core {
         if let Some(ip) = self.cached(host) {
             return Ok(ip);
         }
+        if self.known_missing(host) {
+            return Err(format!("{host} has no IPv4 address"));
+        }
         let started = Instant::now();
 
         // Plain DNS over UDP inside the tunnel takes one round trip through the mixnet;
@@ -225,11 +234,17 @@ impl Core {
         // from the exit gateway, never from the phone.
         if self.udp_dns_misses.load(Ordering::Relaxed) < UDP_DNS_MISSES_BEFORE_HTTPS {
             match self.resolve_udp(host).await {
-                Ok((ip, ttl)) => {
+                Ok(Some((ip, ttl))) => {
                     self.udp_dns_misses.store(0, Ordering::Relaxed);
                     self.remember(host, ip, ttl);
                     tracing::info!("resolved {host} over UDP in {} ms", started.elapsed().as_millis());
                     return Ok(ip);
+                }
+                // A real answer, just not an address: the lookup path works.
+                Ok(None) => {
+                    self.udp_dns_misses.store(0, Ordering::Relaxed);
+                    self.remember_missing(host);
+                    return Err(format!("{host} has no IPv4 address"));
                 }
                 Err(e) => {
                     let misses = self.udp_dns_misses.fetch_add(1, Ordering::Relaxed) + 1;
@@ -254,7 +269,10 @@ impl Core {
                         tracing::info!("resolved {host} over HTTPS in {} ms", started.elapsed().as_millis());
                         return Ok(ip);
                     }
-                    None => last_error = format!("{host} has no IPv4 address"),
+                    None => {
+                        self.remember_missing(host);
+                        return Err(format!("{host} has no IPv4 address"));
+                    }
                 },
                 Ok(response) => last_error = format!("DNS server answered HTTP {}", response.status),
                 Err(e) => last_error = e,
@@ -266,6 +284,20 @@ impl Core {
     fn cached(&self, host: &str) -> Option<IpAddr> {
         let (ip, until) = self.dns.lock().ok()?.get(host).copied()?;
         (Instant::now() < until).then_some(ip)
+    }
+
+    fn known_missing(&self, host: &str) -> bool {
+        self.missing
+            .lock()
+            .ok()
+            .and_then(|m| m.get(host).copied())
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn remember_missing(&self, host: &str) {
+        if let Ok(mut m) = self.missing.lock() {
+            m.insert(host.to_string(), Instant::now() + Duration::from_secs(DNS_MIN_TTL));
+        }
     }
 
     fn remember(&self, host: &str, ip: IpAddr, ttl: u64) {
@@ -280,7 +312,7 @@ impl Core {
     /// first resolver hasn't answered after [`DNS_HEDGE`] the query goes to the second one
     /// too (and again to the first), and the first answer wins. Every query still leaves
     /// from the exit gateway.
-    async fn resolve_udp(&self, host: &str) -> Result<(IpAddr, u64), String> {
+    async fn resolve_udp(&self, host: &str) -> Result<Option<(IpAddr, u64)>, String> {
         let socket = self.tunnel.udp_socket().await.map_err(|e| e.to_string())?;
         let servers = [
             SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 53),
@@ -301,8 +333,8 @@ impl Core {
                         continue;
                     }
                     match parse_dns(&buf[..len], id) {
-                        DnsAnswer::Found(ip, ttl) => return Ok((IpAddr::V4(ip), ttl)),
-                        DnsAnswer::NoAddress => return Err(format!("{host} has no IPv4 address")),
+                        DnsAnswer::Found(ip, ttl) => return Ok(Some((IpAddr::V4(ip), ttl))),
+                        DnsAnswer::NoAddress => return Ok(None),
                         DnsAnswer::Other => continue,
                     }
                 }
@@ -605,6 +637,15 @@ pub fn set_deliver_late(on: bool) {
 static ACK_DELAY_MS: AtomicU64 = AtomicU64::new(10);
 static ACK_EVERY: AtomicU64 = AtomicU64::new(1);
 
+/// Reply SURBs attached to each message sent to the exit: Nym's stock 10. Fewer (3, so a
+/// typical message fits one Sphinx packet) measured no better on a phone, so the stock
+/// value stays.
+static REPLY_SURBS: AtomicU64 = AtomicU64::new(10);
+
+pub fn set_reply_surbs(n: u32) {
+    REPLY_SURBS.store(n as u64, Ordering::Relaxed);
+}
+
 pub fn set_ack_tuning(delay: Duration, every_segments: u32) {
     ACK_DELAY_MS.store(delay.as_millis() as u64, Ordering::Relaxed);
     ACK_EVERY.store(every_segments as u64, Ordering::Relaxed);
@@ -651,6 +692,7 @@ pub async fn connect(timeout: Duration, identity: &str) -> Result<String, String
     nym_sdk::dawny_tuning::set_avoid_exits(others);
     nym_sdk::dawny_tuning::set_gap_wait(Duration::from_millis(REORDER_WAIT_MS.load(Ordering::Relaxed)));
     nym_sdk::dawny_tuning::set_deliver_late(DELIVER_LATE.load(Ordering::Relaxed));
+    nym_sdk::dawny_tuning::set_reply_surbs(REPLY_SURBS.load(Ordering::Relaxed) as u32);
     smoltcp::dawny_ack::set(
         ACK_DELAY_MS.load(Ordering::Relaxed) as u32,
         ACK_EVERY.load(Ordering::Relaxed) as u32,
@@ -733,6 +775,7 @@ pub async fn connect(timeout: Duration, identity: &str) -> Result<String, String
         dns: Mutex::new(HashMap::new()),
         lookups: Mutex::new(HashMap::new()),
         udp_dns_misses: AtomicU64::new(0),
+        missing: Mutex::new(HashMap::new()),
     });
     tracing::info!("connected in {} ms ({launched} exits tried)", started.elapsed().as_millis());
     let info = core.info_json();
@@ -834,10 +877,17 @@ pub async fn probe(timeout: Duration) -> bool {
         return false;
     };
     let started = Instant::now();
-    let alive = matches!(
-        tokio::time::timeout(timeout, core.resolve_udp(PROBE_HOST)).await,
-        Ok(Ok(_))
-    );
+    // Any DNS answer proves the tunnel carries traffic both ways. Many exits never answer
+    // DNS over UDP, though, so on no answer try what the tunnel was accepted with: a TCP
+    // handshake through it. Judging by UDP alone replaced working tunnels, killing every
+    // page loading through them.
+    let udp_wait = (timeout / 2).min(Duration::from_secs(8));
+    let mut alive = matches!(tokio::time::timeout(udp_wait, core.resolve_udp(PROBE_HOST)).await, Ok(Ok(_)));
+    if !alive {
+        let probe = SocketAddr::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)), 443);
+        let left = timeout.saturating_sub(started.elapsed());
+        alive = matches!(tokio::time::timeout(left, core.tunnel.tcp_connect(probe)).await, Ok(Ok(_)));
+    }
     tracing::info!(
         "tunnel probe: {} in {} ms",
         if alive { "alive" } else { "no answer" },
@@ -899,7 +949,7 @@ const PROXY_RECONNECT_WAIT: Duration = Duration::from_secs(30);
 
 /// Time for one browser connection's lookup and TCP handshake through the tunnel. A
 /// handshake that stalls (a lost packet) rarely recovers; a fresh one usually goes through.
-const PROXY_OPEN_TIMEOUT: Duration = Duration::from_secs(20);
+const PROXY_OPEN_TIMEOUT: Duration = Duration::from_secs(14);
 
 /// The live tunnel, waiting up to `wait` while there is none (or only `not`, the one that failed).
 async fn tunnel_within(wait: Duration, not: Option<&Arc<Core>>) -> Option<Arc<Core>> {
@@ -956,12 +1006,18 @@ async fn proxy_connection(mut client: tokio::net::TcpStream) -> Result<(), Strin
             .await;
         return Ok(());
     }
+    // Answer at once, then open the route. The browser gives a proxy about 10 s to accept a
+    // tunnel, and the lookup and TCP handshake through the mixnet often take longer; its TLS
+    // handshake, which waits for the route here, allows about 30 s. The browser's first bytes
+    // stay unread in the socket until the route is up. If it can't be opened, the connection
+    // is closed and the browser reports the failure.
+    client
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        .await
+        .map_err(|e| e.to_string())?;
     // While the app replaces a dead tunnel, hold the request instead of failing it: pages
     // keep going after a short reconnect, and nothing ever goes direct.
     let Some(mut core) = tunnel_within(PROXY_RECONNECT_WAIT, None).await else {
-        let _ = client
-            .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await;
         return Ok(());
     };
     let (host, port) = match target.rsplit_once(':') {
@@ -1001,15 +1057,10 @@ async fn proxy_connection(mut client: tokio::net::TcpStream) -> Result<(), Strin
                     }
                 }
                 tracing::warn!("browser: couldn't reach {host} after {} ms: {e}", opening.elapsed().as_millis());
-                let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n").await;
                 return Err(e);
             }
         }
     };
-    client
-        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-        .await
-        .map_err(|e| e.to_string())?;
     if head.len() > end {
         upstream.write_all(&head[end..]).await.map_err(|e| e.to_string())?;
     }

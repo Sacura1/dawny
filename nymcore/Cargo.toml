@@ -28,8 +28,11 @@ jni = "0.21"
 rustls-platform-verifier = "0.7"
 jni022 = { package = "jni", version = "0.22", default-features = false }
 tracing = "0.1"
-# Only to set its delayed-ACK tuning (see the patched copy below).
-smoltcp = { version = "0.13.1", default-features = false }
+# Only to set its delayed-ACK tuning (see the patched copy below), and to let each TCP
+# connection hold 32 gaps in out-of-order data instead of 4. The mixnet reorders replies
+# all the time; with 4, data past the fourth gap was dropped and had to be resent, and a
+# big download (a dApp's main script) stalled for minutes on the resends.
+smoltcp = { version = "0.13.1", default-features = false, features = ["assembler-max-segment-count-32"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std", "env-filter"] }
 
 [profile.release]
@@ -47,6 +50,9 @@ codegen-units = 1
 nym-sdk = { path = "vendor/nym-sdk" }
 # Patched copy of smoltcp 0.13.1: delayed-ACK settings (see `dawny_ack` in its lib.rs).
 smoltcp = { path = "vendor/smoltcp" }
+# Patched copy of nym-smolmix 4.0.0: outgoing IP packets bundled into one mixnet message
+# (see BUNDLE_MAX in its src/bridge.rs).
+nym-smolmix = { path = "vendor/nym-smolmix" }
 
 # Quicker optimised build for running examples/bench.rs on a desktop.
 [profile.bench-host]
