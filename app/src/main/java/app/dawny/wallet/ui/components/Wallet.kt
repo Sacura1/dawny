@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -63,11 +64,15 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
+import kotlinx.coroutines.delay
 
 /** The app's dependencies, for composables deep in the tree (token logos, etc.). */
 val LocalAppContainer = staticCompositionLocalOf<AppContainer> { error("No AppContainer provided") }
 
-/** Token logo: bundled art for the native coin, a cached download for BEP-20 tokens, a monogram otherwise. */
+/** How long to wait before asking again for a logo that didn't arrive. */
+private const val LOGO_RETRY_MS = 20_000L
+
+/** Token logo: bundled art for the native coin and the main stablecoins, a cached download for BEP-20 tokens, a monogram otherwise. */
 @Composable
 fun TokenLogo(token: Token, size: Dp = 40.dp, modifier: Modifier = Modifier) {
     if (token.isNative) {
@@ -75,8 +80,15 @@ fun TokenLogo(token: Token, size: Dp = 40.dp, modifier: Modifier = Modifier) {
         return
     }
     val logos = LocalAppContainer.current.logos
+    logos.bundled(token)?.let { art ->
+        Image(painterResource(art), contentDescription = token.symbol, modifier = modifier.size(size).clip(CircleShape))
+        return
+    }
     val bitmap by produceState<Bitmap?>(initialValue = logos.cached(token), token.key) {
-        if (value == null) value = logos.logo(token)
+        while (value == null) {
+            value = logos.logo(token)
+            if (value == null) delay(LOGO_RETRY_MS)
+        }
     }
     Crossfade(bitmap, animationSpec = tween(220), label = "logo", modifier = modifier.size(size)) { image ->
         if (image != null) {

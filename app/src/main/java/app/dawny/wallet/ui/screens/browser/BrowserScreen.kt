@@ -1,5 +1,7 @@
 package app.dawny.wallet.ui.screens.browser
 
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -164,6 +166,9 @@ private const val PAINT_WAIT_MS = 15_000L
 /** How long a page loads before [SlowLoadCard] explains the wait, and before it says more. */
 private const val SLOW_LOAD_MS = 3_000L
 private const val LONG_LOAD_MS = 75_000L
+
+/** A loading page with no progress for this long has its route checked. */
+private const val STALLED_PAGE_MS = 15_000L
 
 /** How long [SlowLoadCard] stays once the page has drawn: some sites never finish loading. */
 private const val SETTLE_MS = 10_000L
@@ -377,6 +382,32 @@ fun BrowserScreen(
         if (page != null && view != null) view.loadUrl(url) else page = url
     }
 
+    // A page that stops making progress may be on an exit that went quiet. Check the route
+    // now; waiting for the page's own timeouts takes over a minute.
+    LaunchedEffect(loading, progress, routed, settled) {
+        while (loading && routed && !settled) {
+            delay(STALLED_PAGE_MS)
+            container.mixnet.noteBrowserFailures()
+        }
+    }
+
+    // A page that was still loading when its route was replaced lost its connections, and
+    // would stay half-drawn. Load it again on the new route. Finished pages are left alone.
+    var interrupted by remember { mutableStateOf(false) }
+    LaunchedEffect(mixnet.state, routed) {
+        if (mixnet.state != MixnetState.CONNECTED) {
+            if (page != null && webView != null && (loading || failure != null)) interrupted = true
+        } else if (routed && interrupted) {
+            interrupted = false
+            val view = webView
+            if (view != null && page != null && bridge.pending.value == null) {
+                startLoading()
+                failure = null
+                view.loadUrl(address)
+            }
+        }
+    }
+
     // Pages other screens ask for, such as the privacy policy from Settings.
     // Taken only once this browser is the one on screen, so a copy composed while the app
     // is switching screens can't use it up.
@@ -441,6 +472,9 @@ fun BrowserScreen(
                     modifier = Modifier.fillMaxSize(),
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            // Without this the view counts as wrap-content, and WebView then gives
+                            // pages a screen height of 0 (100vh = 0px), hiding whatever they size by it.
+                            layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
                             // First, before anything can load: this wallet's own cookies and storage.
                             BrowserProfiles.attach(this, ctx, currentWallet.id)
                             settings.javaScriptEnabled = true

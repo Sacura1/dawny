@@ -62,6 +62,9 @@ pub struct Core {
     /// Hosts a resolver said have no IPv4 address, until when to keep believing it. Pages
     /// keep asking for such hosts; each lookup would cost a mixnet round trip.
     missing: Mutex<HashMap<String, Instant>>,
+    /// Set when this tunnel is taken down, so browser connections on it end at once. The
+    /// tunnel itself just goes silent, and a page would wait on it for minutes.
+    closed: tokio::sync::watch::Sender<bool>,
 }
 
 /// Result of a request carried through the mixnet.
@@ -123,6 +126,11 @@ fn pinned_ip(host: &str) -> Option<IpAddr> {
 }
 
 impl Core {
+    /// Resolves once this tunnel has been taken down.
+    async fn until_closed(&self) {
+        let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
+    }
+
     fn info_json(&self) -> String {
         serde_json::json!({
             "exit": self.exit,
@@ -776,6 +784,7 @@ pub async fn connect(timeout: Duration, identity: &str) -> Result<String, String
         lookups: Mutex::new(HashMap::new()),
         udp_dns_misses: AtomicU64::new(0),
         missing: Mutex::new(HashMap::new()),
+        closed: tokio::sync::watch::Sender::new(false),
     });
     tracing::info!("connected in {} ms ({launched} exits tried)", started.elapsed().as_millis());
     let info = core.info_json();
@@ -831,6 +840,7 @@ pub const OTHER_WALLET: &str = "This wallet's private route isn't open; the requ
 pub async fn disconnect() {
     let core = slot().lock().ok().and_then(|mut s| s.take());
     if let Some(core) = core {
+        core.closed.send_replace(true);
         if let Ok(mut pool) = core.pool.lock() {
             pool.clear();
         }
@@ -1028,7 +1038,13 @@ async fn proxy_connection(mut client: tokio::net::TcpStream) -> Result<(), Strin
     let mut stalls = 0;
     let opening = Instant::now();
     let mut upstream = loop {
-        match tokio::time::timeout(PROXY_OPEN_TIMEOUT, open_upstream(&core, &host, port)).await {
+        let open = async {
+            tokio::select! {
+                opened = open_upstream(&core, &host, port) => opened,
+                _ = core.until_closed() => Err("the mixnet route was replaced".to_string()),
+            }
+        };
+        match tokio::time::timeout(PROXY_OPEN_TIMEOUT, open).await {
             Ok(Ok(stream)) => {
                 let ms = opening.elapsed().as_millis();
                 if ms > 5_000 {
@@ -1064,10 +1080,13 @@ async fn proxy_connection(mut client: tokio::net::TcpStream) -> Result<(), Strin
     if head.len() > end {
         upstream.write_all(&head[end..]).await.map_err(|e| e.to_string())?;
     }
-    tokio::io::copy_bidirectional(&mut client, &mut upstream)
-        .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    tokio::select! {
+        done = tokio::io::copy_bidirectional(&mut client, &mut upstream) => {
+            done.map(|_| ()).map_err(|e| e.to_string())
+        }
+        // Closing the browser's side makes it retry or report the failure right away.
+        _ = core.until_closed() => Err(format!("{host}: the mixnet route was replaced")),
+    }
 }
 
 /// What reaches logcat. For packet-level debugging add

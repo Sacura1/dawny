@@ -33,7 +33,7 @@ use tokio::time::Instant;
 use futures::StreamExt;
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
-use tracing::{trace, warn};
+use tracing::{debug, trace, warn};
 
 use nym_client_core::client::base_client::ClientInput;
 use nym_client_core::client::inbound_messages::InputMessage;
@@ -142,8 +142,8 @@ struct StreamEntry {
     /// to stop further pinging. Cleared when the peer shows life again (a
     /// pong or inbound data), so keepalive resumes.
     ping_stopped: bool,
-    /// When the oldest still-open gap in `pending` was first seen. (Dawny patch)
-    gap_since: Option<Instant>,
+    /// When each message in `pending` arrived. (Dawny patch)
+    arrived: HashMap<u32, Instant>,
 }
 
 impl StreamEntry {
@@ -152,12 +152,47 @@ impl StreamEntry {
     fn drain_ready(&mut self) -> bool {
         while let Some(msg) = self.pending.remove(&self.next_seq) {
             self.pending_bytes -= msg.len();
+            self.arrived.remove(&self.next_seq);
             if self.sender.send(Ok(msg)).is_err() {
                 return true;
             }
             self.next_seq += 1;
         }
         false
+    }
+
+    /// Dawny patch: deliver what is in order, then skip every gap that has held a message
+    /// back for longer than `dawny_tuning::gap_wait()` (or that overflows the buffer),
+    /// reporting each skip in-band. Returns true if the receiver has been dropped.
+    fn release(&mut self, stream_id: &StreamId) -> bool {
+        loop {
+            if self.drain_ready() {
+                return true;
+            }
+            let Some(lowest) = self.pending.keys().next().copied() else {
+                return false;
+            };
+            let stale = self.release_at().is_some_and(|at| at <= Instant::now());
+            if !stale && self.pending_bytes <= MAX_REORDER_BUFFER_BYTES {
+                return false;
+            }
+            debug!(
+                "Stream {stream_id}: skipping seq {} -> {lowest} ({} messages, {} bytes pending)",
+                self.next_seq,
+                self.pending.len(),
+                self.pending_bytes,
+            );
+            let _ = self.sender.send(Err(StreamFailure::DataLoss));
+            self.next_seq = lowest;
+        }
+    }
+
+    /// When the longest-held message is due for release, or `None` with nothing held.
+    fn release_at(&self) -> Option<Instant> {
+        self.arrived
+            .values()
+            .min()
+            .map(|at| *at + crate::dawny_tuning::gap_wait())
     }
 
     /// Record proof of life from the peer: resolve `wait_established`,
@@ -275,6 +310,8 @@ impl StreamMap {
             .map(|orphan| orphan.pending)
             .unwrap_or_default();
         let pending_bytes = pending.values().map(Vec::len).sum();
+        let now = Instant::now();
+        let arrived = pending.keys().map(|seq| (*seq, now)).collect();
         let mut entry = StreamEntry {
             sender: tx,
             last_activity: Instant::now(),
@@ -288,7 +325,7 @@ impl StreamMap {
             missed_pongs: 0,
             last_ping_sent: None,
             ping_stopped: false,
-            gap_since: None,
+            arrived,
         };
         // The receiver cannot have been dropped yet - we still hold it.
         entry.drain_ready();
@@ -394,54 +431,16 @@ impl StreamMap {
             );
         } else {
             entry.pending_bytes += data.len();
+            entry.arrived.entry(seq).or_insert_with(Instant::now);
             if let Some(replaced) = entry.pending.insert(seq, data) {
                 // Duplicate seq: the replaced payload leaves the buffer.
                 entry.pending_bytes -= replaced.len();
             }
         }
 
-        // Over the cap: skip ahead to the lowest buffered seq and report
-        // the discarded range in-band. `lowest == next_seq` means the
-        // arriving frame filled the gap; everything drains below, so no
-        // skip and no failure.
-        let gap_open = entry
-            .pending
-            .keys()
-            .next()
-            .is_some_and(|lowest| *lowest > entry.next_seq);
-        if !gap_open {
-            entry.gap_since = None;
-        } else if entry.gap_since.is_none() {
-            entry.gap_since = Some(Instant::now());
-        }
-        let gap_stale = entry
-            .gap_since
-            .is_some_and(|since| since.elapsed() > crate::dawny_tuning::gap_wait());
-        if entry.pending_bytes > MAX_REORDER_BUFFER_BYTES || gap_stale {
-            let lowest = entry
-                .pending
-                .keys()
-                .next()
-                .copied()
-                .unwrap_or(entry.next_seq);
-            if lowest > entry.next_seq {
-                warn!(
-                    "Stream {stream_id}: reorder buffer overflow ({} messages, \
-                     {} bytes pending), skipping seq {} -> {lowest}",
-                    entry.pending.len(),
-                    entry.pending_bytes,
-                    entry.next_seq
-                );
-                let _ = entry.sender.send(Err(StreamFailure::DataLoss));
-                entry.next_seq = lowest;
-            }
-            entry.gap_since = None;
-        }
-
-        let receiver_dropped = entry.drain_ready();
-        if entry.pending.is_empty() {
-            entry.gap_since = None;
-        }
+        // Skips ahead when over the cap or when a gap has been open too long. An
+        // arriving frame that fills the gap drains everything, so no skip and no failure.
+        let receiver_dropped = entry.release(stream_id);
         if receiver_dropped {
             inner.streams.remove(stream_id);
         } else {
@@ -451,6 +450,28 @@ impl StreamMap {
             // nothing about the liveness extension.
             entry.record_life(false);
         }
+    }
+
+    /// Dawny patch: release messages whose gap has been open too long, on every stream.
+    /// Run from the router's timer: when the peer is itself waiting for us (a TCP sender
+    /// with a full window), no further message arrives to trigger it.
+    async fn release_stale(&self) {
+        let mut inner = self.inner.lock().await;
+        let mut dropped = Vec::new();
+        for (id, entry) in inner.streams.iter_mut() {
+            if entry.release(id) {
+                dropped.push(*id);
+            }
+        }
+        for id in dropped {
+            inner.streams.remove(&id);
+        }
+    }
+
+    /// When [`Self::release_stale`] next has something to do.
+    async fn next_release(&self) -> Option<Instant> {
+        let inner = self.inner.lock().await;
+        inner.streams.values().filter_map(StreamEntry::release_at).min()
     }
 
     /// Keepalive sweep for outbound streams, run from the router's tick.
@@ -735,8 +756,18 @@ async fn run_router(
     cleanup_interval.tick().await; // consume the immediate first tick
 
     loop {
+        let release_at = streams.next_release().await;
         let messages = tokio::select! {
             _ = shutdown.cancelled() => break,
+            _ = async {
+                match release_at {
+                    Some(at) => tokio::time::sleep_until(at).await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                streams.release_stale().await;
+                continue;
+            }
             _ = cleanup_interval.tick() => {
                 streams.cleanup_stale(idle_timeout).await;
                 streams
@@ -1254,6 +1285,34 @@ mod tests {
         }
         // Outer Err: the channel is drained, not a stream failure.
         assert!(rx.try_recv().is_err());
+    }
+
+    /// Dawny patch: a gap is released by time alone, with nothing else arriving, and
+    /// several gaps in a row don't each add their own wait.
+    #[tokio::test(start_paused = true)]
+    async fn stale_gaps_release_without_new_messages() {
+        let map = StreamMap::new();
+        let id = StreamId::random();
+        let mut rx = register(&map, id).await;
+        for seq in [0, 2, 3, 5, 7] {
+            map.send_to_stream(&id, seq, vec![seq as u8]).await;
+        }
+        assert_eq!(rx.try_recv().unwrap().unwrap(), vec![0]);
+        assert!(rx.try_recv().is_err());
+
+        let at = map.next_release().await.expect("a gap is open");
+        assert!(at - Instant::now() <= crate::dawny_tuning::gap_wait());
+        tokio::time::sleep_until(at).await;
+        map.release_stale().await;
+
+        let mut delivered = Vec::new();
+        while let Ok(item) = rx.try_recv() {
+            if let Ok(data) = item {
+                delivered.push(data[0]);
+            }
+        }
+        assert_eq!(delivered, vec![2, 3, 5, 7]);
+        assert!(map.next_release().await.is_none());
     }
 
     #[tokio::test]

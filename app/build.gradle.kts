@@ -14,8 +14,8 @@ android {
         applicationId = "app.dawny.wallet"
         minSdk = 28
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.2.5"
+        versionCode = 8
+        versionName = "0.2.6"
         vectorDrawables { useSupportLibrary = true }
         // The Nym core is built for 64-bit ARM phones and x86_64 (emulators, Chromebooks).
         // Without it the wallet can't connect, so the Play bundle offers the app only to
@@ -67,6 +67,8 @@ android {
     }
 
     buildTypes {
+        // Installs next to the real app, so testing never touches a wallet someone uses.
+        debug { applicationIdSuffix = ".debug" }
         release {
             signingConfig = releaseSigning ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true

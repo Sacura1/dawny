@@ -224,13 +224,15 @@ class MixnetController(
         if (_status.value.state != MixnetState.CONNECTED || !checking.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             try {
-                // The probe is one small UDP lookup; on a busy tunnel a single one can get lost.
+                val started = System.currentTimeMillis()
+                // The probe is one small round trip; on a busy tunnel a single one can get lost.
                 // Ask twice before tearing down a tunnel that may be carrying a page's traffic.
                 val alive = (1..2).any {
                     _status.value.state != MixnetState.CONNECTED ||
                         runCatching { NymNative.probe(PROBE_TIMEOUT_MS) }.getOrDefault(false)
                 }
-                if (!alive && _status.value.state == MixnetState.CONNECTED) reconnect()
+                // Real traffic that got through meanwhile beats a lost probe.
+                if (!alive && lastSuccess.get() < started && _status.value.state == MixnetState.CONNECTED) reconnect()
             } finally {
                 checking.set(false)
             }
@@ -433,7 +435,7 @@ class MixnetController(
         const val CONNECT_TIMEOUT_MS = 300_000
         const val DIRECT_WINDOW_MS = 10 * 60_000L
         const val FAILURES_BEFORE_RECONNECT = 4
-        const val PROBE_TIMEOUT_MS = 20_000
+        const val PROBE_TIMEOUT_MS = 12_000
         const val REROUTE_GRACE_MS = 8_000L
         val PREWARM_URLS = arrayOf(
             app.dawny.wallet.core.chain.ChainNetwork.BSC.rpcUrls.first(),

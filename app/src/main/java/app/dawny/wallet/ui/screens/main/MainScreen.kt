@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +50,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import app.dawny.wallet.core.crypto.EthAddress
 import app.dawny.wallet.ui.components.DawnyIcons
@@ -103,6 +106,9 @@ enum class MainTab(val label: String) {
     PRIVACY("Privacy"),
     BROWSER("Browser"),
     ;
+
+    /** Still being worked on: sites can be slow to open through the mixnet. */
+    val beta: Boolean get() = this == BROWSER
 
     val icon: ImageVector
         get() = when (this) {
@@ -363,16 +369,37 @@ private fun BottomItem(tab: MainTab, selected: Boolean, modifier: Modifier, onCl
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
     ) {
-        Box(
-            Modifier
-                .pressScale(interaction, 0.9f)
-                .clip(CircleShape)
-                .background(pill)
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(tab.icon, tab.label, tint = iconColor, modifier = Modifier.size(22.dp))
+        Box(Modifier.pressScale(interaction, 0.9f)) {
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(pill)
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(tab.icon, tab.label, tint = iconColor, modifier = Modifier.size(22.dp))
+            }
+            if (tab.beta) BetaTag(Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-6).dp))
         }
         Text(tab.label, style = Dawny.type.caption, color = labelColor, modifier = Modifier.padding(top = 3.dp))
     }
+}
+
+/** Marks a tab that still has rough edges. The ring in the bar's colour lifts it off the icon. */
+@Composable
+private fun BetaTag(modifier: Modifier = Modifier) {
+    val c = Dawny.colors
+    // Sized in dp, so a large system font can't push it over the next tab.
+    val size = with(LocalDensity.current) { 8.dp.toSp() }
+    Text(
+        "Beta",
+        style = Dawny.type.caption.copy(fontSize = size, lineHeight = size, fontWeight = FontWeight.SemiBold),
+        color = c.brand,
+        maxLines = 1,
+        modifier = modifier
+            .background(c.background, CircleShape)
+            .padding(1.5.dp)
+            .background(c.brandSoft, CircleShape)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+    )
 }
