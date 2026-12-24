@@ -1626,6 +1626,7 @@ dependencies = [
  "hyper-util",
  "jni 0.21.1",
  "jni 0.22.5",
+ "libc",
  "nym-sdk",
  "nym-smolmix",
  "rand 0.9.5",

@@ -33,7 +33,8 @@ data class LeakReport(
  * 3. DNS for app traffic is resolved inside the tunnel,
  * 4. no app flow has gone direct since the tunnel came up,
  * 5. strict mode is guarding against fallback,
- * 6. one wallet's requests can't travel another wallet's route,
+ * 6. web pages can't open connections that skip the mixnet,
+ * 7. one wallet's requests can't travel another wallet's route,
  * plus the latency cost of the mixnet.
  */
 class LeakTest(
@@ -135,19 +136,29 @@ class LeakTest(
                     },
                 )
                 add(
-                    if (mixnetVantage != null) {
-                        LeakCheck(
+                    when {
+                        net.directAllowed() -> LeakCheck(
                             "DNS stays inside the tunnel",
-                            "Host names are looked up inside the mixnet tunnel, never by your phone or carrier",
+                            "You allowed direct connections for a few minutes, which includes looking names up",
+                            CheckResult.WARN,
+                        )
+                        // The phone was asked for a name that exists, and should have refused.
+                        !withContext(Dispatchers.IO) { SystemLookups.refused(LOOKUP_HOST) } -> LeakCheck(
+                            "DNS stays inside the tunnel",
+                            "The phone can still look host names up outside the mixnet",
+                            CheckResult.FAIL,
+                        )
+                        mixnetVantage != null -> LeakCheck(
+                            "DNS stays inside the tunnel",
+                            "Host names are looked up inside the mixnet tunnel. The phone refuses to look them up any other way.",
                             CheckResult.PASS,
                         )
-                    } else {
-                        LeakCheck("DNS stays inside the tunnel", "Not verified: the mixnet probe failed", CheckResult.WARN)
+                        else -> LeakCheck("DNS stays inside the tunnel", "Not verified: the mixnet probe failed", CheckResult.WARN)
                     },
                 )
                 val since = status.info?.connectedAt
                 val leaked = if (since == null) emptyList() else ledger.entries.value.filter {
-                    it.startedAt >= since && it.route == Route.DIRECT && it.purpose != Purpose.LEAK_TEST
+                    it.startedAt >= since && it.route == Route.DIRECT && !it.purpose.isTest
                 }
                 add(
                     when {
@@ -184,6 +195,7 @@ class LeakTest(
                         )
                     },
                 )
+                add(webPagesContained())
                 add(walletSeparation(connected))
                 if (direct != null && mixnetVantage != null) {
                     add(
@@ -201,6 +213,20 @@ class LeakTest(
         } finally {
             _stage.value = null
             _running.value = false
+        }
+    }
+
+    /**
+     * WebRTC in a web page would send UDP straight from the phone, past the proxy that
+     * carries pages through the mixnet. Android refuses this app those sockets.
+     */
+    private fun webPagesContained(): LeakCheck {
+        val title = "Websites can't go around the mixnet"
+        val blocked = NymNative.loaded && runCatching { NymNative.udpBlocked() }.getOrDefault(false)
+        return if (blocked) {
+            LeakCheck(title, "Direct connections a page could use to find your address, such as WebRTC, are refused by Android.", CheckResult.PASS)
+        } else {
+            LeakCheck(title, "A page in the browser could open a direct connection and see your address", CheckResult.FAIL)
         }
     }
 
@@ -247,6 +273,9 @@ class LeakTest(
         // Cloudflare's trace page reports the address it sees. Served from the DNS-over-HTTPS
         // host, it reuses the tunnel's existing connection instead of a fresh TLS handshake.
         const val TRACE_URL = "https://cloudflare-dns.com/cdn-cgi/trace"
+
+        /** Always exists, so failing to look it up means lookups are refused. */
+        private const val LOOKUP_HOST = "one.one.one.one"
 
         /** Building a route usually takes 10 to 30 seconds. */
         private const val REROUTE_WAIT_MS = 90_000L

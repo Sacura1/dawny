@@ -54,6 +54,15 @@ object NymNative {
     /** One DNS round trip through the tunnel: false if the exit stopped answering. */
     @JvmStatic external fun probe(timeoutMs: Int): Boolean
 
+    /**
+     * Makes Android refuse this app any UDP socket until the process ends, so a web page
+     * can't use WebRTC to go around the mixnet. Call before the first WebView exists.
+     */
+    @JvmStatic external fun blockUdp(): Boolean
+
+    /** Whether UDP sockets are refused, checked by trying to open one. Nothing is sent. */
+    @JvmStatic external fun udpBlocked(): Boolean
+
     /** Starts the local CONNECT proxy the in-app browser uses; returns its port. */
     @JvmStatic external fun startProxy(): Int
 }

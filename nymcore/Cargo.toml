@@ -28,6 +28,8 @@ jni = "0.21"
 rustls-platform-verifier = "0.7"
 jni022 = { package = "jni", version = "0.22", default-features = false }
 tracing = "0.1"
+# For the socket block that keeps web pages from going around the mixnet (src/udp_block.rs).
+libc = "0.2"
 # Only to set its delayed-ACK tuning (see the patched copy below), and to let each TCP
 # connection hold 32 gaps in out-of-order data instead of 4. The mixnet reorders replies
 # all the time; with 4, data past the fourth gap was dropped and had to be resent, and a

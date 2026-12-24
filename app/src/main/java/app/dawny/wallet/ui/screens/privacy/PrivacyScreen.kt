@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,7 +59,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.dawny.wallet.AppContainer
-import app.dawny.wallet.BuildConfig
 import app.dawny.wallet.core.net.CheckResult
 import app.dawny.wallet.core.net.LeakCheck
 import app.dawny.wallet.core.net.LeakReport
@@ -67,6 +67,7 @@ import app.dawny.wallet.core.net.LedgerEntry
 import app.dawny.wallet.core.net.MixnetState
 import app.dawny.wallet.core.net.MixnetStatus
 import app.dawny.wallet.core.net.Route
+import app.dawny.wallet.core.net.SpeedReport
 import app.dawny.wallet.data.WalletAccount
 import app.dawny.wallet.ui.screens.browser.BrowserProfiles
 import app.dawny.wallet.ui.components.ButtonKind
@@ -106,11 +107,14 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
     val report by container.leakTest.last.collectAsStateWithLifecycle()
     val testing by container.leakTest.running.collectAsStateWithLifecycle()
     val testStage by container.leakTest.stage.collectAsStateWithLifecycle()
+    val speed by container.speedTest.last.collectAsStateWithLifecycle()
+    val timing by container.speedTest.running.collectAsStateWithLifecycle()
+    val timingStage by container.speedTest.stage.collectAsStateWithLifecycle()
     val wallets by container.wallets.wallets.collectAsStateWithLifecycle()
     val routes by container.mixnet.routes.collectAsStateWithLifecycle()
 
-    // The counters cover the wallet's own traffic. The leak test's one direct comparison
-    // request is listed as TEST, not counted as direct traffic.
+    // The counters cover the wallet's own traffic. Direct requests a test makes to compare
+    // are listed as TEST, not counted as direct traffic.
     val counted = entries.filterNot { it.isTestComparison }
 
     if (confirmDirect) {
@@ -130,7 +134,7 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
                 val intent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
                     putExtra(Intent.EXTRA_SUBJECT, "Dawny routing report")
-                    putExtra(Intent.EXTRA_TEXT, routingReport(entries, status, directLeft > 0, report))
+                    putExtra(Intent.EXTRA_TEXT, routingReport(entries, status, directLeft > 0, report, speed))
                 }
                 context.startActivity(Intent.createChooser(intent, "Share routing report"))
             })
@@ -168,6 +172,20 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
                     running = testing,
                     stage = testStage,
                     onRun = { scope.launch { container.leakTest.run() } },
+                )
+            }
+
+            item {
+                SectionHeader(
+                    "Speed comparison",
+                    trailing = speed?.let { "Ran at " + clock.format(Date(it.ranAt)) },
+                )
+                SpeedCard(
+                    report = speed,
+                    running = timing,
+                    stage = timingStage,
+                    enabled = status.state == MixnetState.CONNECTED && !testing,
+                    onRun = { scope.launch { container.speedTest.run() } },
                 )
             }
 
@@ -553,6 +571,64 @@ private fun CheckLine(check: LeakCheck) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Speed comparison
+
+/** What the mixnet costs in time, for requests the wallet really makes. */
+@Composable
+private fun SpeedCard(report: SpeedReport?, running: Boolean, stage: String?, enabled: Boolean, onRun: () -> Unit) {
+    val c = Dawny.colors
+    DawnyCard(padding = PaddingValues(18.dp)) {
+        if (report != null) {
+            Row(Modifier.padding(bottom = 4.dp)) {
+                Spacer(Modifier.weight(1f))
+                SpeedCell("Mixnet", c.textTertiary)
+                SpeedCell("Direct", c.textTertiary)
+            }
+            report.flows.forEach { flow ->
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(flow.label, style = Dawny.type.label, color = c.textPrimary, modifier = Modifier.weight(1f))
+                    SpeedCell(flow.mixnetMs?.let(::seconds) ?: "No answer", c.textPrimary)
+                    SpeedCell(flow.directMs?.let(::seconds) ?: "No answer", c.textSecondary)
+                }
+            }
+            VSpace(8.dp)
+        }
+        Text(
+            "Times a few public requests through the mixnet and directly. The direct ones show your IP address " +
+                "to those services, but nothing about your wallets.",
+            style = Dawny.type.bodySmall,
+            color = c.textSecondary,
+        )
+        VSpace(16.dp)
+        DawnyButton(
+            text = if (report == null) "Compare speed" else "Run again",
+            onClick = onRun,
+            kind = ButtonKind.Secondary,
+            loading = running,
+            enabled = enabled && !running,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (running && stage != null) {
+            VSpace(10.dp)
+            Text(
+                stage,
+                style = Dawny.type.caption,
+                color = c.textSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeedCell(text: String, color: Color) {
+    Text(text, style = Dawny.type.caption, color = color, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(80.dp))
+}
+
+private fun seconds(ms: Long): String = "%.1f s".format(Locale.US, ms / 1000f)
+
+// ---------------------------------------------------------------------------------------
 // Traffic
 
 /** One card, three numbers: where the wallet's requests went. */
@@ -749,48 +825,3 @@ private fun rememberNow(active: Boolean): androidx.compose.runtime.State<Long> {
 }
 
 private val clock = SimpleDateFormat("HH:mm", Locale.US)
-
-/** Plain-text routing report: tunnel, leak test, every flow and its route. */
-private fun routingReport(
-    entries: List<LedgerEntry>,
-    status: MixnetStatus,
-    directWindow: Boolean,
-    leak: LeakReport?,
-): String = buildString {
-    val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US)
-    appendLine("Dawny routing report")
-    appendLine("Version ${BuildConfig.VERSION_NAME}  ·  generated ${stamp.format(Date())}")
-    appendLine()
-    appendLine("Transport")
-    appendLine("- Nym mixnet: ${status.state.name.lowercase()}  ·  fallback to direct: ${if (directWindow) "allowed by the user for a few minutes" else "never"}")
-    status.info?.let {
-        appendLine("- Exit (IP Packet Router): ${it.exit}")
-        appendLine("- Tunnel address: ${it.tunnelIpv4} / ${it.tunnelIpv6}")
-        appendLine("- Tunnel built in ${it.connectMs} ms, up since ${stamp.format(Date(it.connectedAt))}")
-    }
-    status.error?.let { appendLine("- Last error: $it") }
-    appendLine("- Stack: nym-smolmix TCP tunnel, rustls TLS 1.2/1.3 end to end, HTTP/1.1, DNS over UDP inside the tunnel (DNS-over-HTTPS as fallback)")
-    appendLine()
-    if (leak != null) {
-        appendLine("Leak test (${stamp.format(Date(leak.ranAt))}): ${if (leak.passed) "passed" else "failed"}")
-        leak.direct?.let { appendLine("- Direct: ${LeakTest.mask(it.ip)} ${it.country ?: ""} in ${it.ms} ms") }
-        leak.mixnet?.let { appendLine("- Mixnet: ${it.ip} ${it.country ?: ""} in ${it.ms} ms") }
-        leak.checks.forEach { appendLine("- [${it.result}] ${it.title}: ${it.detail}") }
-        appendLine()
-    }
-    appendLine("Flows by purpose")
-    entries.groupBy { it.purpose }.forEach { (purpose, list) ->
-        val hosts = list.map { it.host }.distinct().joinToString(", ")
-        val routes = list.groupingBy { it.reportRoute }.eachCount().entries.joinToString(", ") { "${it.key} ${it.value}" }
-        appendLine("- ${purpose.label}: ${list.size} requests ($routes) to $hosts")
-        list.filter { it.route != Route.BLOCKED && it.ok }.groupBy { it.reportRoute }.forEach { (route, timed) ->
-            val sorted = timed.map { it.durationMs }.sorted()
-            appendLine("    $route: median ${sorted[sorted.size / 2]} ms, avg %.0f ms".format(Locale.US, sorted.average()))
-        }
-    }
-    appendLine()
-    appendLine("Requests (newest first)")
-    entries.forEach {
-        appendLine("${stamp.format(Date(it.startedAt))}  ${it.reportRoute.uppercase().padEnd(7)}  ${it.purpose.name.padEnd(9)}  ${it.method} ${it.host}  ${it.durationMs} ms  ${if (it.ok) "ok" else it.error ?: "failed"}")
-    }
-}

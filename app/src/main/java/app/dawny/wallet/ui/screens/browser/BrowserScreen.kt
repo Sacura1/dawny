@@ -73,6 +73,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -495,6 +496,7 @@ fun BrowserScreen(
 
                             var script: ScriptHandler? = null
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                                WebViewCompat.addDocumentStartJavaScript(this, NO_WEBRTC_JS, setOf("*"))
                                 script = WebViewCompat.addDocumentStartJavaScript(this, providerScript(currentNetwork.chainId), setOf("*"))
                             }
                             tag = script
@@ -655,6 +657,18 @@ fun BrowserScreen(
                     })
                 }
             }
+        }
+    }
+
+    // Stop pages while a test sends its direct requests. Timers are shared by every WebView.
+    DisposableEffect(webView) {
+        val view = webView
+        container.net.holdPages = view?.let {
+            { hold -> withContext(Dispatchers.Main) { if (hold) it.pauseTimers() else it.resumeTimers() } }
+        }
+        onDispose {
+            container.net.holdPages = null
+            view?.resumeTimers()
         }
     }
 
@@ -1376,6 +1390,23 @@ private fun errorReply(id: String, code: Int, message: String?, data: kotlinx.se
         },
     )
 }
+
+/**
+ * Tells pages there is no WebRTC, so they don't try it. It sends UDP straight from the phone,
+ * ignoring the proxy that carries pages through the mixnet, which would show them the real IP
+ * address. What stops a page that tries anyway is [NymNative.blockUdp]; this only keeps
+ * well-behaved pages from waiting on something that can't work.
+ */
+internal const val NO_WEBRTC_JS = """
+(function () {
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceTransport', 'RTCIceGatherer'].forEach(function (name) {
+    try {
+      delete window[name];
+      Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false, enumerable: false });
+    } catch (e) {}
+  });
+})();
+"""
 
 /** The window.ethereum provider, injected before any page script runs. */
 private fun providerScript(chainId: Long): String {

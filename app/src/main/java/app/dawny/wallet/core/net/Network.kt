@@ -6,12 +6,15 @@ import java.net.URI
 import java.net.URL
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -27,7 +30,11 @@ enum class Purpose(val label: String) {
     LOGOS("Token logos"),
     AGENT("AI agent"),
     LEAK_TEST("Leak test"),
-    DAPP("dApp browser"),
+    SPEED_TEST("Speed comparison"),
+    DAPP("dApp browser");
+
+    /** Tests the user starts, which send a few direct requests on purpose to compare. */
+    val isTest: Boolean get() = this == LEAK_TEST || this == SPEED_TEST
 }
 
 data class LedgerEntry(
@@ -141,7 +148,16 @@ class DirectTransport : Transport {
 class NetworkClient(
     val ledger: TrafficLedger,
     private val direct: Transport = DirectTransport(),
+    private val lookups: NameLookups = NameLookups.None,
 ) {
+    /**
+     * Set by the browser: holds its pages still (true) while a test sends a direct request,
+     * so they can't use the moment the phone may look names up.
+     */
+    @Volatile var holdPages: (suspend (Boolean) -> Unit)? = null
+
+    private val probing = Mutex()
+
     private val _mixnet = MutableStateFlow(MixnetState.CONNECTING)
     val mixnet: StateFlow<MixnetState> = _mixnet.asStateFlow()
 
@@ -160,6 +176,7 @@ class NetworkClient(
 
     fun setDirectUntil(until: Long) {
         _directUntil.value = until
+        lookups.set(until > 0)
     }
 
     fun directAllowed(): Boolean = System.currentTimeMillis() < _directUntil.value
@@ -220,20 +237,44 @@ class NetworkClient(
     }
 
     /**
-     * One deliberate direct request for the leak test, so the phone's real address can be
-     * compared with what sites see through the mixnet. Recorded like any other request.
+     * One deliberate direct request for a test the user started, to compare with the same
+     * request through the mixnet. Only tests may use it, and it is recorded like any other
+     * request.
      */
-    suspend fun probeDirect(url: String): HttpResponse {
+    suspend fun probeDirect(
+        url: String,
+        purpose: Purpose = Purpose.LEAK_TEST,
+        method: String = "GET",
+        body: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpResponse {
+        require(purpose.isTest) { "Only tests may send direct requests" }
         val host = runCatching { URI(url).host }.getOrNull() ?: "unknown"
-        return send(direct, HttpRequest(url, Purpose.LEAK_TEST, timeoutMs = 10_000), Route.DIRECT, host, System.currentTimeMillis(), ledger.nextId())
+        val request = HttpRequest(url, purpose, method, body, headers, timeoutMs = 10_000)
+        return probing.withLock {
+            holdPages?.invoke(true)
+            lookups.set(true)
+            try {
+                send(direct, request, Route.DIRECT, host, System.currentTimeMillis(), ledger.nextId())
+            } finally {
+                lookups.set(directAllowed())
+                withContext(NonCancellable) { holdPages?.invoke(false) }
+            }
+        }
     }
 
     /** The same probe, forced through the mixnet. Fails if the tunnel isn't up. */
-    suspend fun probeMixnet(url: String): HttpResponse {
+    suspend fun probeMixnet(
+        url: String,
+        purpose: Purpose = Purpose.LEAK_TEST,
+        method: String = "GET",
+        body: ByteArray? = null,
+        headers: Map<String, String> = emptyMap(),
+    ): HttpResponse {
         val transport = mixnetTransport.takeIf { _mixnet.value == MixnetState.CONNECTED }
             ?: throw IOException("The mixnet isn't connected")
         val host = runCatching { URI(url).host }.getOrNull() ?: "unknown"
-        val request = HttpRequest(url, Purpose.LEAK_TEST, timeoutMs = PROBE_MIXNET_MS, mixnetTimeoutMs = PROBE_MIXNET_MS)
+        val request = HttpRequest(url, purpose, method, body, headers, PROBE_MIXNET_MS, PROBE_MIXNET_MS)
         return send(transport, request, Route.MIXNET, host, System.currentTimeMillis(), ledger.nextId())
     }
 

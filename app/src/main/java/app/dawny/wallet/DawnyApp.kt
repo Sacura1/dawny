@@ -8,6 +8,9 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.dawny.wallet.core.net.LeakTest
+import app.dawny.wallet.core.net.NymNative
+import app.dawny.wallet.core.net.SpeedTest
+import app.dawny.wallet.core.net.SystemLookups
 import app.dawny.wallet.core.net.MixnetController
 import app.dawny.wallet.core.WalletService
 import app.dawny.wallet.core.session.AutoLock
@@ -40,6 +43,9 @@ class DawnyApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything else runs: nothing in the app may go around the mixnet.
+        SystemLookups.set(allowed = false)
+        if (NymNative.loaded) runCatching { NymNative.blockUdp() }
         // Debug builds only: lets Chrome's DevTools inspect the in-app browser while testing.
         if (BuildConfig.DEBUG) android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         container = AppContainer(this)
@@ -74,9 +80,10 @@ class AppContainer(context: Context) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val ledger = TrafficLedger()
-    val net = NetworkClient(ledger)
+    val net = NetworkClient(ledger, lookups = SystemLookups)
     val mixnet = MixnetController(net, context, scope)
     val leakTest = LeakTest(net, mixnet, ledger)
+    val speedTest = SpeedTest(net)
     val rpc = JsonRpcClient(net)
     val tokens = TokenRepository(File(dir, "tokens.json"), rpc)
     val prices = PriceService(net)

@@ -14,6 +14,9 @@
 //! The Kotlin side talks to this crate through four JNI functions on
 //! `app.dawny.wallet.core.net.NymNative`: `connect`, `request`, `disconnect`, `isConnected`.
 
+#[cfg(target_os = "android")]
+mod udp_block;
+
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::panic::AssertUnwindSafe;
@@ -1308,6 +1311,30 @@ mod jni_bridge {
         _class: JClass<'l>,
     ) -> jboolean {
         if current().is_some() {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_dawny_wallet_core_net_NymNative_blockUdp<'l>(
+        _env: JNIEnv<'l>,
+        _class: JClass<'l>,
+    ) -> jboolean {
+        if crate::udp_block::install() {
+            JNI_TRUE
+        } else {
+            JNI_FALSE
+        }
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_app_dawny_wallet_core_net_NymNative_udpBlocked<'l>(
+        _env: JNIEnv<'l>,
+        _class: JClass<'l>,
+    ) -> jboolean {
+        if crate::udp_block::refused() {
             JNI_TRUE
         } else {
             JNI_FALSE

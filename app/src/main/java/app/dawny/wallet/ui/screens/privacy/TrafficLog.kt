@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Science
+import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Send
 import androidx.compose.material.icons.rounded.ShowChart
 import androidx.compose.material.icons.rounded.TrendingUp
@@ -258,9 +259,9 @@ private fun Field(label: String, value: String, mono: Boolean = false, color: Co
 internal val LedgerEntry.failed: Boolean
     get() = !ok && route != Route.BLOCKED
 
-/** The leak test's one deliberate direct request, made to learn the real address. */
+/** A deliberate direct request from the leak test or the speed comparison. */
 internal val LedgerEntry.isTestComparison: Boolean
-    get() = purpose == Purpose.LEAK_TEST && route == Route.DIRECT
+    get() = purpose.isTest && route == Route.DIRECT
 
 internal val LedgerEntry.reportRoute: String
     get() = if (isTestComparison) "test" else route.name.lowercase()
@@ -301,6 +302,7 @@ private fun Purpose.icon(): ImageVector = when (this) {
     Purpose.LOGOS -> Icons.Rounded.Image
     Purpose.AGENT -> Icons.Rounded.AutoAwesome
     Purpose.LEAK_TEST -> Icons.Rounded.Science
+    Purpose.SPEED_TEST -> Icons.Rounded.Speed
     Purpose.DAPP -> Icons.Rounded.Language
 }
 

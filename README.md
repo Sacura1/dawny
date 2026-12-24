@@ -47,7 +47,7 @@ Most wallets check all your addresses from the same place at the same time, whic
 
 ### A browser that keeps quiet
 
-Pages in the built-in browser load through the mixnet. Known trackers and analytics scripts are blocked, and every connection request, signature and transaction asks you first.
+Pages in the built-in browser load through the mixnet. Two things that normally let a page go around it, WebRTC and the phone's own website lookups, are refused by Android for the whole app. Known trackers and analytics scripts are blocked, and every connection request, signature and transaction asks you first.
 
 ### An agent that doesn't see your addresses
 
@@ -64,9 +64,12 @@ The **leak test** proves it on your own phone. It checks that:
 3. website addresses are looked up inside the tunnel,
 4. nothing has gone direct since the tunnel came up,
 5. nothing will fall back to a direct connection on its own,
-6. a request for another wallet is refused on the current wallet's route,
+6. websites in the browser can't open a connection that goes around the mixnet,
+7. a request for another wallet is refused on the current wallet's route,
 
-and it shows how long a request takes through the mixnet compared with going direct.
+and it shows how long a request takes through the mixnet compared with going direct. The **speed comparison** does the same for requests the wallet really makes.
+
+The [routing report](docs/routing-report.md) has the results from a real phone.
 
 ## What stays on your phone
 
