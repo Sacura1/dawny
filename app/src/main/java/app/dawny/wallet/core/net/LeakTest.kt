@@ -33,7 +33,19 @@ data class LeakReport(
 ) {
     val direct: Vantage? get() = seen.firstOrNull()?.direct
     val mixnet: Vantage? get() = seen.firstOrNull()?.mixnet
-    val passed: Boolean get() = checks.none { it.result == CheckResult.FAIL }
+    /** Every check gave a good answer; one that couldn't be verified doesn't count. */
+    val passed: Boolean get() = checks.all { it.result == CheckResult.PASS }
+
+    /** The result in words, e.g. "5 of 8 checks passed, 3 not verified". */
+    val summary: String
+        get() {
+            fun count(result: CheckResult) = checks.count { it.result == result }
+            return buildString {
+                append("${count(CheckResult.PASS)} of ${checks.size} checks passed")
+                if (count(CheckResult.WARN) > 0) append(", ${count(CheckResult.WARN)} not verified")
+                if (count(CheckResult.FAIL) > 0) append(", ${count(CheckResult.FAIL)} failed")
+            }
+        }
 }
 
 /**

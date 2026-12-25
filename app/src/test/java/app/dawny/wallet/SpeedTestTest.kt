@@ -204,6 +204,18 @@ class SpeedTestTest {
         listOf(text, report.json()).forEach { assertTrue("198.51.100.23" !in it && "node one" in it) }
     }
 
+    @Test
+    fun aLeakTestWithUnansweredChecksIsNotCalledPassed() {
+        fun report(vararg results: CheckResult) = LeakReport(0, results.map { LeakCheck("A check", "", it) }, emptyList())
+        val clean = report(CheckResult.PASS, CheckResult.PASS)
+        assertTrue(clean.passed)
+        assertEquals("2 of 2 checks passed", clean.summary)
+        val unanswered = report(CheckResult.PASS, CheckResult.WARN)
+        assertTrue(!unanswered.passed)
+        assertEquals("1 of 2 checks passed, 1 not verified", unanswered.summary)
+        assertEquals("0 of 1 checks passed, 1 failed", report(CheckResult.FAIL).summary)
+    }
+
     private companion object {
         const val USDT = "0x55d398326f99059fF775485246999027B3197955"
         const val CAKE = "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82"

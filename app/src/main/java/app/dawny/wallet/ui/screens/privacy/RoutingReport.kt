@@ -61,7 +61,7 @@ internal class RoutingReport(
         appendLine("- Stack: nym-smolmix TCP tunnel, rustls TLS 1.2/1.3 end to end, HTTP/1.1, DNS over UDP inside the tunnel (DNS-over-HTTPS as fallback)")
         appendLine()
         if (leak != null) {
-            appendLine("Leak test (${at(leak.ranAt)}): ${if (leak.passed) "passed" else "failed"}")
+            appendLine("Leak test (${at(leak.ranAt)}): ${leak.summary}")
             leak.seen.forEach { site ->
                 val direct = site.direct?.let { "${LeakTest.mask(it.ip)}${it.country.orEmpty(" ")} in ${it.ms} ms" } ?: "no answer"
                 val mixnet = site.mixnet?.let { "${it.ip}${it.country.orEmpty(" ")} in ${it.ms} ms" } ?: "no answer"
@@ -133,6 +133,7 @@ internal class RoutingReport(
                 put("leakTest", buildJsonObject {
                     put("ranAt", at(leak.ranAt))
                     put("passed", leak.passed)
+                    put("summary", leak.summary)
                     put("addressSeen", list(leak.seen) { site ->
                         put("service", site.service)
                         put("direct", site.direct?.let { LeakTest.mask(it.ip) })
