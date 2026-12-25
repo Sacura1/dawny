@@ -341,14 +341,7 @@ private fun StatusCard(
                 } else {
                     "Building a private route. Requests wait for it; nothing goes direct."
                 }
-                MixnetState.ERROR -> buildString {
-                    append(status.error ?: "The mixnet didn't answer.")
-                    status.nextRetryAt?.let {
-                        val seconds = ((it - System.currentTimeMillis()) / 1000).coerceAtLeast(0)
-                        append(" Retrying in ${seconds}s.")
-                    }
-                    append(" Nothing goes direct meanwhile.")
-                }
+                MixnetState.ERROR -> "${status.problem} Dawny keeps trying, and nothing is sent until it connects."
                 MixnetState.OFF -> "The mixnet is off, so Dawny makes no requests."
                 MixnetState.UNAVAILABLE ->
                     "This build has no Nym core for this device, so Dawny can't reach the network privately."

@@ -147,7 +147,7 @@ class LeakTest(
                         )
                         else -> LeakCheck(
                             "Mixnet tunnel is up",
-                            status.error ?: "Still connecting",
+                            if (status.error == null) "Still connecting" else status.problem,
                             CheckResult.FAIL,
                         )
                     },

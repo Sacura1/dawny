@@ -4,6 +4,7 @@ import app.dawny.wallet.core.net.BlockedByPrivacyModeException
 import app.dawny.wallet.core.net.HttpRequest
 import app.dawny.wallet.core.net.HttpResponse
 import app.dawny.wallet.core.net.MixnetState
+import app.dawny.wallet.core.net.MixnetStatus
 import app.dawny.wallet.core.net.NetworkClient
 import app.dawny.wallet.core.net.OtherWalletRouteException
 import app.dawny.wallet.core.net.Purpose
@@ -130,5 +131,16 @@ class FailClosedTest {
     @Test
     fun theLeakTestSeesThatNothingFallsBack() = runBlocking {
         assertTrue(refusesWithoutMixnet())
+    }
+
+    @Test
+    fun aFailedConnectionIsExplainedInPlainWords() {
+        val raw = "Couldn't reach the Nym network: api directory error: failed to send request for https://validator.example/api"
+        val status = MixnetStatus(MixnetState.ERROR, error = raw)
+        assertEquals("Can't reach the Nym network. Check your internet connection.", status.problem)
+        listOf("The mixnet exit didn't pass traffic", "Couldn't open the mixnet tunnel: os error 5", "os error 5", null).forEach {
+            val problem = status.copy(error = it).problem
+            assertTrue(problem, problem.endsWith(".") && "error" !in problem && "https" !in problem)
+        }
     }
 }

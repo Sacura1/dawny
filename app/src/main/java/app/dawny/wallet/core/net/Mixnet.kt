@@ -178,14 +178,25 @@ data class MixnetInfo(
 data class MixnetStatus(
     val state: MixnetState,
     val info: MixnetInfo? = null,
+    /** The core's own words, for the routing report. Screens show [problem]. */
     val error: String? = null,
     val attempt: Int = 0,
-    val nextRetryAt: Long? = null,
     /** True when a tunnel was up earlier and Dawny is replacing it. */
     val rerouting: Boolean = false,
     /** True while the tunnel is being replaced because the user switched wallets. */
     val switchingWallet: Boolean = false,
-)
+) {
+    /** Why the last attempt failed, in plain words. */
+    val problem: String
+        get() = when {
+            error == null -> "The mixnet didn't answer."
+            error.startsWith("Couldn't reach the Nym network") ->
+                "Can't reach the Nym network. Check your internet connection."
+            error.startsWith("The mixnet exit") || error.startsWith("Couldn't open the mixnet tunnel") ->
+                "The last route didn't work, so Dawny will try another."
+            else -> "Couldn't connect to the Nym mixnet."
+        }
+}
 
 /**
  * Owns the lifecycle of the Nym tunnel: connects when mixnet routing is on, retries with
@@ -396,7 +407,6 @@ class MixnetController(
                         MixnetState.ERROR,
                         error = message,
                         attempt = attempt,
-                        nextRetryAt = System.currentTimeMillis() + wait,
                         rerouting = everConnected,
                         switchingWallet = switching,
                     ),
