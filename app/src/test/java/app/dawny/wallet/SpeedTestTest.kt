@@ -166,6 +166,9 @@ class SpeedTestTest {
         val json = """{"gateway_identity_key":"abc","bonded":true,"description":{"moniker":"node one"},"self_described":{
             "auxiliary_details":{"location":"CH"},"declared_role":{"exit_ipr":true},"host_information":{"ip_address":["203.0.113.7"]}}}"""
         assertEquals(ExitNode("abc", "node one", "CH", listOf("203.0.113.7"), registered = true, isExit = true), ExitNode.parse("abc", json))
+        // The operator chose the name, so nothing but plain characters is kept.
+        assertEquals("Petroff Staking GB#10", ExitNode.parse("abc", json.replace("node one", "\uD83D\uDCA5Petroff Staking |GB#10\uD83D\uDCA5"))!!.name)
+        assertEquals(null, ExitNode.parse("abc", json.replace("node one", "\uD83D\uDCA5"))!!.name)
         // Another node's entry, or anything unexpected, proves nothing.
         assertEquals(null, ExitNode.parse("other", json))
         assertEquals(null, ExitNode.parse("abc", "<html>"))

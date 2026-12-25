@@ -30,13 +30,18 @@ data class ExitNode(
             val described = root.at("self_described")
             return ExitNode(
                 id = id,
-                name = root.at("description", "moniker").text()?.trim()?.take(40)?.ifEmpty { null },
+                name = root.at("description", "moniker").text()?.let(::plain),
                 country = described.at("auxiliary_details", "location").text(),
                 addresses = (described.at("host_information", "ip_address") as? JsonArray).orEmpty().mapNotNull { it.text() },
                 registered = (root.at("bonded") as? JsonPrimitive)?.booleanOrNull == true,
                 isExit = (described.at("declared_role", "exit_ipr") as? JsonPrimitive)?.booleanOrNull == true,
             )
         }
+
+        /** Operators pick their node's name freely, so only plain characters of it are shown. */
+        private fun plain(name: String): String? =
+            name.map { if (it.isLetterOrDigit() || it in "-_.#") it else ' ' }.joinToString("")
+                .replace(Regex(" +"), " ").trim().take(40).trim().ifEmpty { null }
 
         private fun JsonElement?.at(vararg path: String): JsonElement? =
             path.fold(this) { element, key -> (element as? JsonObject)?.get(key) }
