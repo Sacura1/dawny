@@ -147,11 +147,11 @@ impl Core {
     /// The most recently used idle connection to `key` that is still worth trying.
     /// Connections left idle too long are dropped: servers and the exit close them
     /// quietly, and a dead one costs a failed request.
-    fn take_pooled(&self, key: &str) -> Option<Sender> {
+    fn take_pooled(&self, key: &str, max_idle: Duration) -> Option<Sender> {
         let mut pool = self.pool.lock().ok()?;
         let list = pool.get_mut(key)?;
         while let Some((sender, used)) = list.pop() {
-            if !sender.is_closed() && used.elapsed() < POOL_IDLE {
+            if !sender.is_closed() && used.elapsed() < max_idle {
                 return Some(sender);
             }
         }
@@ -448,11 +448,16 @@ impl Core {
         // A kept-alive connection may have been closed by the server in the meantime;
         // then the pool for this host is dropped and the request goes on a fresh
         // connection (never another pooled one, which is likely just as dead).
+        // It may also have died without a word. A read is then asked again on a fresh
+        // connection. Anything else might have arrived, so it is never sent twice; it only
+        // uses a connection that was working moments ago.
+        let read = method.eq_ignore_ascii_case("GET");
+        let max_idle = if read { POOL_IDLE } else { POOL_IDLE_WRITES };
         let mut fresh_only = false;
         let mut stalls = 0;
         let request_started = Instant::now();
         loop {
-            let pooled = if fresh_only { None } else { self.take_pooled(&key) };
+            let pooled = if fresh_only { None } else { self.take_pooled(&key, max_idle) };
             let reused = pooled.is_some();
             let mut sender = match pooled {
                 Some(sender) => sender,
@@ -469,15 +474,21 @@ impl Core {
                 },
             };
             let request = build(body.clone())?;
-            let result = async {
+            let exchange = async {
                 sender.ready().await.map_err(|e| e.to_string())?;
                 sender.send_request(request).await.map_err(|e| e.to_string())
-            }
-            .await;
+            };
+            let result = if reused && read {
+                tokio::time::timeout(REUSED_SILENCE, exchange)
+                    .await
+                    .unwrap_or_else(|_| Err("no answer".to_string()))
+            } else {
+                exchange.await
+            };
             let response = match result {
                 Ok(response) => response,
                 Err(e) if reused => {
-                    tracing::info!("kept-alive connection to {host} was closed ({e}); using a new one");
+                    tracing::info!("kept-alive connection to {host} is gone ({e}); using a new one");
                     self.drop_pooled(&key);
                     fresh_only = true;
                     continue;
@@ -527,6 +538,10 @@ where
 /// How long an idle kept-alive connection is reused. Opening a new one costs a few
 /// seconds; a dead one costs a failed request.
 const POOL_IDLE: Duration = Duration::from_secs(90);
+/// The same for requests that must not be sent twice, such as a transaction.
+const POOL_IDLE_WRITES: Duration = Duration::from_secs(25);
+/// How long a reused connection may stay silent before a read moves to a new one.
+const REUSED_SILENCE: Duration = Duration::from_secs(15);
 
 /// Time for DNS, TCP and TLS to one host through the tunnel before trying a new connection.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(25);

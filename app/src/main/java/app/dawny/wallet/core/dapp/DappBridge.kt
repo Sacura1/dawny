@@ -324,7 +324,7 @@ class DappBridge(private val container: AppContainer) {
             TransactionSigner.sign(LegacyTransaction(tx.nonce, tx.gasPrice, tx.gasLimit, to, value, data, network.chainId), key)
         }
         val hash = try {
-            container.rpc.sendRawTransaction(network, signed.rawHex)
+            container.rpc.sendTransaction(network, signed)
         } catch (e: RpcException) {
             throw ProviderError(-32603, e.message ?: "The network rejected the transaction")
         }

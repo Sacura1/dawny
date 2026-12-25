@@ -155,7 +155,7 @@ class TransferService(
                 key = null
 
                 _phase.value = SendPhase.Broadcasting(quote)
-                val hash = rpc.sendRawTransaction(draft.network, signed.rawHex)
+                val hash = rpc.sendTransaction(draft.network, signed)
                 activity.add(
                     TxRecord(
                         hash = hash,

@@ -185,8 +185,28 @@ class JsonRpcClient(private val net: NetworkClient) {
         },
     ).quantity()
 
-    suspend fun sendRawTransaction(network: ChainNetwork, rawHex: String): String =
-        call(network, "eth_sendRawTransaction", params(rawHex), Purpose.BROADCAST).jsonPrimitive.content
+    /**
+     * Broadcasts [signed] and returns its hash. When a node takes it but its answer gets
+     * lost, the next node refuses the same transaction as a repeat. That is still a sent
+     * transaction: calling it failed could make someone pay twice.
+     */
+    suspend fun sendTransaction(network: ChainNetwork, signed: SignedTransaction): String =
+        try {
+            call(network, "eth_sendRawTransaction", params(signed.rawHex), Purpose.BROADCAST).jsonPrimitive.content
+        } catch (e: BlockedByPrivacyModeException) {
+            throw e // Held before it left the phone.
+        } catch (e: IOException) {
+            val repeat = e is RpcException && listOf("already known", "known transaction").any { it in e.message.orEmpty().lowercase() }
+            if (!repeat && !isOnNetwork(network, signed.hash)) throw e
+            signed.hash
+        }
+
+    private suspend fun isOnNetwork(network: ChainNetwork, hash: String): Boolean =
+        try {
+            call(network, "eth_getTransactionByHash", params(hash)) !is JsonNull
+        } catch (_: IOException) {
+            false
+        }
 
     suspend fun receipt(network: ChainNetwork, hash: String): TxReceipt? {
         val result = call(network, "eth_getTransactionReceipt", params(hash))
