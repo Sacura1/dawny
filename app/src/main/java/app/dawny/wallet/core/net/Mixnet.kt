@@ -146,9 +146,12 @@ data class MixnetInfo(
     val connectMs: Long,
     val connectedAt: Long,
 ) {
-    /** The gateway part of the exit address, shortened for display. */
+    /** The exit's public identity on the Nym network. */
+    val exitId: String get() = exit.substringAfterLast('@')
+
+    /** The same, shortened for display. */
     val exitGateway: String
-        get() = exit.substringAfterLast('@').let { if (it.length > 14) it.take(6) + "…" + it.takeLast(6) else it }
+        get() = exitId.let { if (it.length > 14) it.take(6) + "…" + it.takeLast(6) else it }
 }
 
 data class MixnetStatus(

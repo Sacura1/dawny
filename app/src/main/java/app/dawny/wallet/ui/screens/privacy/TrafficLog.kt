@@ -279,7 +279,7 @@ internal fun LedgerEntry.routeTag(): Pair<String, Color> {
 
 private fun LedgerEntry.routeExplanation(): String = when {
     isTestComparison ->
-        "The leak test sends this one request directly, on purpose, to learn your real address and compare it with what sites see through the mixnet."
+        "A test you started sent this request directly, on purpose, to compare it with the same request through the mixnet."
     route == Route.MIXNET && failed && purpose == Purpose.DAPP ->
         "The page asked for this host through the Nym mixnet, but it didn't load. Nothing was sent outside the mixnet."
     route == Route.MIXNET && failed ->

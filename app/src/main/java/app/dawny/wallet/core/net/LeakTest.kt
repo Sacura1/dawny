@@ -14,15 +14,25 @@ enum class CheckResult { PASS, WARN, FAIL }
 
 data class LeakCheck(val title: String, val detail: String, val result: CheckResult)
 
-/** What one endpoint saw of us: Cloudflare's trace echoes the caller's address and country. */
+/** What one service saw of us. */
 data class Vantage(val ip: String, val country: String?, val ms: Long)
+
+/** The address one service saw each way. Null where it didn't answer. */
+data class SiteView(val service: String, val direct: Vantage?, val mixnet: Vantage?)
+
+/** The exit a wallet's route used, and the address sites saw on it. */
+data class SeenRoute(val exit: String, val ip: String, val country: String?, val at: Long)
 
 data class LeakReport(
     val ranAt: Long,
     val checks: List<LeakCheck>,
-    val direct: Vantage?,
-    val mixnet: Vantage?,
+    /** The services asked, the main one first. */
+    val seen: List<SiteView>,
+    /** The exit's entry in Nym's public directory. */
+    val exit: ExitNode? = null,
 ) {
+    val direct: Vantage? get() = seen.firstOrNull()?.direct
+    val mixnet: Vantage? get() = seen.firstOrNull()?.mixnet
     val passed: Boolean get() = checks.none { it.result == CheckResult.FAIL }
 }
 
@@ -35,6 +45,7 @@ data class LeakReport(
  * 5. strict mode is guarding against fallback,
  * 6. web pages can't open connections that skip the mixnet,
  * 7. one wallet's requests can't travel another wallet's route,
+ * 8. the exit is a node registered on the Nym network,
  * plus the latency cost of the mixnet.
  */
 class LeakTest(
@@ -51,6 +62,11 @@ class LeakTest(
     /** What the running test is doing, when it's more than the usual few seconds. */
     private val _stage = MutableStateFlow<String?>(null)
     val stage: StateFlow<String?> = _stage.asStateFlow()
+
+    private val _walletRoutes = MutableStateFlow<Map<String, SeenRoute>>(emptyMap())
+
+    /** The route each wallet had when the test last ran on it this session, by wallet. */
+    val walletRoutes: StateFlow<Map<String, SeenRoute>> = _walletRoutes.asStateFlow()
 
     suspend fun run(): LeakReport {
         _running.value = true
@@ -80,6 +96,23 @@ class LeakTest(
                 }
             }
             val mixnetVantage = viaMixnet?.getOrNull()
+            // A second service, run by another company, so the answer doesn't rest on one.
+            // And the exit is looked up in Nym's directory, only ever through the mixnet.
+            val wallet = mixnet.currentWallet
+            val exitId = status.info?.exitId.takeIf { mixnetVantage != null }
+            val (second, exit) = coroutineScope {
+                val d = async { runCatching { plainAddress { net.probeDirect(SECOND_URL) } }.getOrNull() }
+                val m = async { if (mixnetVantage == null) null else runCatching { plainAddress { net.probeMixnet(SECOND_URL) } }.getOrNull() }
+                val e = async { exitId?.let { lookUpExit(it) } }
+                SiteView("Amazon", d.await(), m.await()) to e.await()
+            }
+            val seen = listOf(SiteView("Cloudflare", direct, mixnetVantage), second)
+            // Any address the phone was seen with directly must never come back through the mixnet.
+            val own = seen.mapNotNull { it.direct?.ip }.toSet()
+            if (mixnetVantage != null && status.info != null && wallet.isNotEmpty() && mixnet.status.value.info?.connectedAt == status.info?.connectedAt) {
+                val route = SeenRoute(status.info!!.exitId, mixnetVantage.ip, mixnetVantage.country, System.currentTimeMillis())
+                _walletRoutes.value = _walletRoutes.value + (wallet to route)
+            }
             val checks = buildList {
                 add(
                     when {
@@ -118,19 +151,20 @@ class LeakTest(
                                 ". Nothing was sent outside it.",
                             CheckResult.WARN,
                         )
-                        direct == null -> LeakCheck(
+                        own.isEmpty() -> LeakCheck(
                             "Your IP address is hidden",
                             "Sites see ${mixnetVantage.ip}. Couldn't reach the test site directly to compare.",
                             CheckResult.WARN,
                         )
-                        direct.ip == mixnetVantage.ip -> LeakCheck(
+                        seen.any { it.mixnet?.ip in own } -> LeakCheck(
                             "Your IP address is hidden",
                             "Sites still see your own address",
                             CheckResult.FAIL,
                         )
                         else -> LeakCheck(
                             "Your IP address is hidden",
-                            "Sites see ${mixnetVantage.ip}${mixnetVantage.country?.let { " ($it)" } ?: ""} instead of your address",
+                            "Sites see ${mixnetVantage.ip}${mixnetVantage.country?.let { " ($it)" } ?: ""} instead of your address" +
+                                if (second.mixnet != null) ". Cloudflare and Amazon were both asked." else "",
                             CheckResult.PASS,
                         )
                     },
@@ -156,6 +190,7 @@ class LeakTest(
                         else -> LeakCheck("DNS stays inside the tunnel", "Not verified: the mixnet probe failed", CheckResult.WARN)
                     },
                 )
+                add(exitCheck(exit, mixnetVantage))
                 val since = status.info?.connectedAt
                 val leaked = if (since == null) emptyList() else ledger.entries.value.filter {
                     it.startedAt >= since && it.route == Route.DIRECT && !it.purpose.isTest
@@ -197,6 +232,7 @@ class LeakTest(
                 )
                 add(webPagesContained())
                 add(walletSeparation(connected))
+                val direct = direct
                 if (direct != null && mixnetVantage != null) {
                     add(
                         LeakCheck(
@@ -207,13 +243,38 @@ class LeakTest(
                     )
                 }
             }
-            val report = LeakReport(System.currentTimeMillis(), checks, direct, mixnetVantage)
+            val report = LeakReport(System.currentTimeMillis(), checks, seen, exit)
             _last.value = report
             return report
         } finally {
             _stage.value = null
             _running.value = false
         }
+    }
+
+    /** A different address alone could be any proxy's. This shows it belongs to the Nym network. */
+    private fun exitCheck(exit: ExitNode?, seen: Vantage?): LeakCheck {
+        val title = "The exit is a Nym node"
+        return when {
+            seen == null -> LeakCheck(title, "Not verified: the mixnet probe failed", CheckResult.WARN)
+            exit == null -> LeakCheck(title, "Not verified: Nym's public directory didn't answer", CheckResult.WARN)
+            !exit.registered || !exit.isExit -> LeakCheck(title, "Nym's public directory doesn't list this node as a registered exit", CheckResult.WARN)
+            else -> LeakCheck(
+                title,
+                "Nym's public directory lists it as a registered exit" +
+                    listOfNotNull(exit.name, exit.country).joinToString(", ").let { if (it.isEmpty()) "" else ": $it" } +
+                    if (seen.ip in exit.addresses) ", at the address sites saw." else ".",
+                CheckResult.PASS,
+            )
+        }
+    }
+
+    private suspend fun lookUpExit(id: String): ExitNode? {
+        repeat(2) {
+            val answer = runCatching { net.probeMixnet(ExitNode.directoryUrl(id)) }.getOrNull()
+            if (answer?.isSuccessful == true) return ExitNode.parse(id, answer.text())
+        }
+        return null
     }
 
     /**
@@ -269,10 +330,23 @@ class LeakTest(
         return Vantage(ip, fields["loc"], ms)
     }
 
+    /** For a service that answers with nothing but the caller's address. */
+    private suspend fun plainAddress(call: suspend () -> HttpResponse): Vantage {
+        val started = System.currentTimeMillis()
+        val response = call()
+        val ms = System.currentTimeMillis() - started
+        val ip = response.text().trim()
+        if (!response.isSuccessful || !ADDRESS.matches(ip)) throw java.io.IOException("No address in the answer")
+        return Vantage(ip, null, ms)
+    }
+
     companion object {
         // Cloudflare's trace page reports the address it sees. Served from the DNS-over-HTTPS
         // host, it reuses the tunnel's existing connection instead of a fresh TLS handshake.
         const val TRACE_URL = "https://cloudflare-dns.com/cdn-cgi/trace"
+
+        private const val SECOND_URL = "https://checkip.amazonaws.com/"
+        private val ADDRESS = Regex("[0-9a-fA-F.:]{3,45}")
 
         /** Always exists, so failing to look it up means lookups are refused. */
         private const val LOOKUP_HOST = "one.one.one.one"

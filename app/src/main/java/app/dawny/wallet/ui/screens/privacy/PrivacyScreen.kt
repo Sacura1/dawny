@@ -1,6 +1,7 @@
 package app.dawny.wallet.ui.screens.privacy
 
 import android.content.Intent
+import android.os.Build
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -67,7 +68,9 @@ import app.dawny.wallet.core.net.LedgerEntry
 import app.dawny.wallet.core.net.MixnetState
 import app.dawny.wallet.core.net.MixnetStatus
 import app.dawny.wallet.core.net.Route
+import app.dawny.wallet.core.net.SpeedMode
 import app.dawny.wallet.core.net.SpeedReport
+import app.dawny.wallet.core.net.Timing
 import app.dawny.wallet.data.WalletAccount
 import app.dawny.wallet.ui.screens.browser.BrowserProfiles
 import app.dawny.wallet.ui.components.ButtonKind
@@ -103,6 +106,9 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
     val now by rememberNow(active = directUntil > 0)
     val directLeft = (directUntil - now).coerceAtLeast(0)
     var confirmDirect by remember { mutableStateOf(false) }
+    var confirmLeakTest by remember { mutableStateOf(false) }
+    var confirmSpeedTest by remember { mutableStateOf(false) }
+    var sharing by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf<LedgerEntry?>(null) }
     val report by container.leakTest.last.collectAsStateWithLifecycle()
     val testing by container.leakTest.running.collectAsStateWithLifecycle()
@@ -126,18 +132,49 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
             },
         )
     }
+    if (confirmLeakTest) {
+        LeakTestSheet(
+            onDismiss = { confirmLeakTest = false },
+            onRun = {
+                confirmLeakTest = false
+                scope.launch { container.leakTest.run() }
+            },
+        )
+    }
+    if (confirmSpeedTest) {
+        SpeedTestSheet(
+            onDismiss = { confirmSpeedTest = false },
+            onRun = { mode ->
+                confirmSpeedTest = false
+                scope.launch { container.speedTest.run(mode) }
+            },
+        )
+    }
+    if (sharing) {
+        ShareSheet(
+            onDismiss = { sharing = false },
+            onShare = { asData ->
+                sharing = false
+                val seen = container.leakTest.walletRoutes.value
+                val routing = RoutingReport(
+                    entries, status, directLeft > 0, report, speed,
+                    walletRoutes = wallets.mapNotNull { seen[it.address.lowercase()] },
+                    device = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
+                )
+                val intent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Dawny routing report")
+                    putExtra(Intent.EXTRA_TEXT, if (asData) routing.json() else routing.text())
+                }
+                context.startActivity(Intent.createChooser(intent, "Share routing report"))
+            },
+        )
+    }
     open?.let { RequestSheet(it, onDismiss = { open = null }) }
 
     Column(Modifier.fillMaxSize()) {
         TabHeader("Privacy") {
-            IconCircleButton(Icons.Rounded.IosShare, "Share routing report", onClick = {
-                val intent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Dawny routing report")
-                    putExtra(Intent.EXTRA_TEXT, routingReport(entries, status, directLeft > 0, report, speed))
-                }
-                context.startActivity(Intent.createChooser(intent, "Share routing report"))
-            })
+            IconCircleButton(Icons.Rounded.IosShare, "Share routing report", onClick = { sharing = true })
             IconCircleButton(Icons.Rounded.DeleteOutline, "Clear log", onClick = { container.ledger.clear() })
         }
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
@@ -171,7 +208,7 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
                     report = report,
                     running = testing,
                     stage = testStage,
-                    onRun = { scope.launch { container.leakTest.run() } },
+                    onRun = { confirmLeakTest = true },
                 )
             }
 
@@ -185,7 +222,7 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
                     running = timing,
                     stage = timingStage,
                     enabled = status.state == MixnetState.CONNECTED && !testing,
-                    onRun = { scope.launch { container.speedTest.run() } },
+                    onRun = { confirmSpeedTest = true },
                 )
             }
 
@@ -435,6 +472,100 @@ private fun DirectSheet(onDismiss: () -> Unit, onConfirm: () -> Unit) {
 }
 
 // ---------------------------------------------------------------------------------------
+// Before a test: both send direct requests, so the user says yes each time
+
+@Composable
+private fun LeakTestSheet(onDismiss: () -> Unit, onRun: () -> Unit) {
+    DawnySheet(onDismiss = onDismiss, title = "Run the leak test?") {
+        Column(Modifier.padding(horizontal = ScreenPadding)) {
+            TestWarning(
+                what = "This checks that Dawny is hiding you. It asks two test sites which address they see, once through " +
+                    "the mixnet and once directly, and compares the answers.",
+                exposes = "The direct half shows your real IP address to Cloudflare and Amazon.",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DawnyButton("Cancel", onClick = onDismiss, kind = ButtonKind.Secondary, modifier = Modifier.weight(1f))
+                DawnyButton("Run test", onClick = onRun, modifier = Modifier.weight(1f))
+            }
+            VSpace(16.dp)
+        }
+    }
+}
+
+@Composable
+private fun SpeedTestSheet(onDismiss: () -> Unit, onRun: (SpeedMode) -> Unit) {
+    DawnySheet(onDismiss = onDismiss, title = "Compare speed?") {
+        Column(Modifier.padding(horizontal = ScreenPadding)) {
+            TestWarning(
+                what = "This times a few public requests, once through the mixnet and once directly, to show what the privacy costs.",
+                exposes = "The direct half shows your real IP address to BNB Chain's nodes, CoinGecko and GitHub.",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DawnyButton("Cancel", onClick = onDismiss, kind = ButtonKind.Secondary, modifier = Modifier.weight(1f))
+                DawnyButton("Run test", onClick = { onRun(SpeedMode.QUICK) }, modifier = Modifier.weight(1f))
+            }
+            VSpace(10.dp)
+            DawnyButton(
+                "Full test, ${SpeedMode.FULL.attempts} of each (several minutes)",
+                onClick = { onRun(SpeedMode.FULL) },
+                kind = ButtonKind.Ghost,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            VSpace(8.dp)
+        }
+    }
+}
+
+/** What a test does, what it gives away, and that nobody needs to run it. */
+@Composable
+private fun TestWarning(what: String, exposes: String) {
+    val c = Dawny.colors
+    val shape = RoundedCornerShape(16.dp)
+    Text(what, style = Dawny.type.bodySmall, color = c.textSecondary)
+    VSpace(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(c.warning.copy(alpha = 0.10f))
+            .border(1.dp, c.warning.copy(alpha = 0.30f), shape)
+            .padding(14.dp),
+    ) {
+        Icon(Icons.Rounded.Warning, null, tint = c.warning, modifier = Modifier.padding(top = 1.dp).size(18.dp))
+        HSpace(12.dp)
+        Column {
+            Text(exposes, style = Dawny.type.label, color = c.textPrimary)
+            VSpace(4.dp)
+            Text("It doesn't mention your wallets, and everything else stays in the mixnet.", style = Dawny.type.caption, color = c.textSecondary)
+        }
+    }
+    VSpace(14.dp)
+    Text("It's only for testing. You don't need to run it to be protected.", style = Dawny.type.bodySmall, color = c.textSecondary)
+    VSpace(20.dp)
+}
+
+@Composable
+private fun ShareSheet(onDismiss: () -> Unit, onShare: (asData: Boolean) -> Unit) {
+    val c = Dawny.colors
+    DawnySheet(onDismiss = onDismiss, title = "Share routing report") {
+        Column(Modifier.padding(horizontal = ScreenPadding)) {
+            Text(
+                "Lists your recent requests, the route each one took and your test results. Your IP address is masked and " +
+                    "your wallet addresses are left out, but it does name the sites you opened in the browser.",
+                style = Dawny.type.bodySmall,
+                color = c.textSecondary,
+            )
+            VSpace(20.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                DawnyButton("Data (JSON)", onClick = { onShare(true) }, kind = ButtonKind.Secondary, modifier = Modifier.weight(1f))
+                DawnyButton("Text", onClick = { onShare(false) }, modifier = Modifier.weight(1f))
+            }
+            VSpace(16.dp)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Leak test
 
 @Composable
@@ -586,16 +717,18 @@ private fun SpeedCard(report: SpeedReport?, running: Boolean, stage: String?, en
             }
             report.flows.forEach { flow ->
                 Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(flow.label, style = Dawny.type.label, color = c.textPrimary, modifier = Modifier.weight(1f))
-                    SpeedCell(flow.mixnetMs?.let(::seconds) ?: "No answer", c.textPrimary)
-                    SpeedCell(flow.directMs?.let(::seconds) ?: "No answer", c.textSecondary)
+                    Column(Modifier.weight(1f)) {
+                        Text(flow.label, style = Dawny.type.label, color = c.textPrimary)
+                        missed(flow.mixnet, flow.direct)?.let { Text(it, style = Dawny.type.caption, color = c.textTertiary) }
+                    }
+                    SpeedCell(flow.mixnet.medianMs?.let(::seconds) ?: "No answer", c.textPrimary)
+                    SpeedCell(flow.direct.medianMs?.let(::seconds) ?: "No answer", c.textSecondary)
                 }
             }
             VSpace(8.dp)
         }
         Text(
-            "Times a few public requests through the mixnet and directly. The direct ones show your IP address " +
-                "to those services, but nothing about your wallets.",
+            "Times a few public requests through the mixnet and directly, to show what the privacy costs.",
             style = Dawny.type.bodySmall,
             color = c.textSecondary,
         )
@@ -625,6 +758,12 @@ private fun SpeedCard(report: SpeedReport?, running: Boolean, stage: String?, en
 private fun SpeedCell(text: String, color: Color) {
     Text(text, style = Dawny.type.caption, color = color, textAlign = TextAlign.End, maxLines = 1, modifier = Modifier.width(80.dp))
 }
+
+/** "2 of 20 unanswered through the mixnet", when some were. */
+private fun missed(mixnet: Timing, direct: Timing): String? = listOfNotNull(
+    mixnet.failures.size.takeIf { it > 0 }?.let { "$it of ${mixnet.attempts} unanswered through the mixnet" },
+    direct.failures.size.takeIf { it > 0 }?.let { "$it of ${direct.attempts} unanswered directly" },
+).joinToString(", ").ifEmpty { null }
 
 private fun seconds(ms: Long): String = "%.1f s".format(Locale.US, ms / 1000f)
 
