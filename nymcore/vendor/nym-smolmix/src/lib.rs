@@ -3,6 +3,7 @@
 #![doc = include_str!("ARCHITECTURE.md")]
 
 mod bridge;
+mod outbox;
 mod error;
 mod tunnel;
 

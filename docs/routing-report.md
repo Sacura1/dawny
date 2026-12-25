@@ -91,6 +91,18 @@ Everyday use was opening the app, balances, prices, a chart, a website, a questi
 
 [How it was done, the full results and the script](evidence/README.md).
 
+## Heavy websites stay on the mixnet
+
+Nym sends packets at a steady rate, so an observer can't tell a busy phone from an idle one. A heavy site can ask for more than that rate carries. On a large exchange site, 2,609 packets were waiting to leave the phone after a minute, and no price ever arrived.
+
+Dawny fixes this without touching Nym's sending rate, packet sizes or cover traffic:
+
+- **Packets wait in Dawny's own line** once Nym's is about half a second long. Data sent twice is dropped while it waits, and website lookups and new connections go first ([`outbox.rs`](../nymcore/vendor/nym-smolmix/src/outbox.rs)).
+- **Resends allow for the mixnet's round trip**, so a normal answer isn't treated as lost.
+- **Oversized blockchain reads are refused at once**, as many nodes do. The site then asks smaller questions. Transactions are never refused.
+
+On the same site, Nym's line then stayed under 30 packets. In three of the four runs on a working route, the price arrived 25 to 40 seconds after the amount was typed, and matched the price on the blockchain. The fourth was still loading after 48 seconds.
+
 ## Transactions on BNB Chain
 
 Four real transactions from the same phone, with the line Dawny's log has for each. Anyone can look them up.

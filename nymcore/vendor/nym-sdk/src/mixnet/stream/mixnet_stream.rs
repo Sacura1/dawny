@@ -184,6 +184,13 @@ impl MixnetStream {
         )
     }
 
+    /// Dawny patch: how many reply SURBs the next messages carry, on a stream we opened.
+    pub(crate) fn set_reply_surbs(&mut self, n: u32) {
+        if let Destination::Address { reply_surbs, .. } = &mut self.destination {
+            *reply_surbs = n;
+        }
+    }
+
     /// Wrap `data` in the appropriate `InputMessage` for this stream's destination.
     fn make_input_message(&self, data: Vec<u8>) -> InputMessage {
         match &self.destination {

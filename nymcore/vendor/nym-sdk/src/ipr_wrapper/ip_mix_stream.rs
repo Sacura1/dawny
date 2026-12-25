@@ -5,7 +5,7 @@ use crate::ip_packet_client::{
     discovery::{get_best_ipr, lookup_node_version},
     MixnetMessageOutcome,
 };
-use crate::mixnet::{MixnetClient, MixnetStream, Recipient};
+use crate::mixnet::{MixnetClient, MixnetStream, Recipient, TransmissionLane};
 use crate::Error;
 use bytes::Bytes;
 use nym_ip_packet_requests::response_helpers;
@@ -82,7 +82,16 @@ pub struct IpMixStream {
     connected: bool,
     /// Dawny patch: the IP packet router this tunnel exits through.
     exit: Recipient,
+    /// Dawny patch: reply SURBs the exit should still have, see [`Self::send_ip_packets`].
+    reply_surbs_left: i64,
 }
+
+/// Dawny patch: reply SURBs per message while more packets wait to be sent.
+const BUSY_REPLY_SURBS: u32 = 2;
+/// Dawny patch: fewer than usual are sent only while the exit should hold this many.
+const ENOUGH_REPLY_SURBS: i64 = 200;
+/// Dawny patch: about how much of a reply one SURB carries.
+const REPLY_SURB_BYTES: usize = 1500;
 
 impl IpMixStream {
     /// Discover the best IPR, connect through the mixnet, and establish the IP tunnel.
@@ -177,6 +186,7 @@ impl IpMixStream {
             protocol_version,
             connected: true,
             exit: ipr_address,
+            reply_surbs_left: 0,
         })
     }
 
@@ -184,6 +194,15 @@ impl IpMixStream {
     /// exit gateway. [`Self::nym_address`] is this client's own address, behind the entry.
     pub fn exit_address(&self) -> &Recipient {
         &self.exit
+    }
+
+    /// Dawny patch: how many of this tunnel's packets wait for their turn on the client's
+    /// sending schedule.
+    pub fn queued_packets(&self) -> usize {
+        self.client
+            .shared_lane_queue_lengths()
+            .get(&TransmissionLane::General)
+            .unwrap_or(0)
     }
 
     pub fn nym_address(&self) -> &Recipient {
@@ -369,6 +388,30 @@ impl IpMixStream {
             .map_err(|_| Error::MessageSendingFailure)
     }
 
+    /// Dawny patch: sends packets bundled by the caller. Every message carries reply SURBs
+    /// for the exit to answer with, and they take more of the sending schedule than the data.
+    /// While more waits (`busy`) and the exit has plenty left, a message carries fewer, so
+    /// uploads get through sooner. Only what fills the packets differs: their number, size
+    /// and timing follow the same schedule.
+    pub async fn send_ip_packets(&mut self, bundle: &[u8], busy: bool) -> Result<(), Error> {
+        let usual = crate::dawny_tuning::reply_surbs();
+        let surbs = if busy && self.reply_surbs_left > ENOUGH_REPLY_SURBS {
+            usual.min(BUSY_REPLY_SURBS)
+        } else {
+            usual
+        };
+        self.stream.set_reply_surbs(surbs);
+        self.send_ip_packet(bundle).await?;
+        // Capped, so replies lost on the way can't leave the estimate far too high.
+        self.reply_surbs_left = (self.reply_surbs_left + surbs as i64).min(3 * ENOUGH_REPLY_SURBS);
+        Ok(())
+    }
+
+    /// Dawny patch: an estimate, from what was sent and received.
+    pub fn reply_surbs_left(&self) -> i64 {
+        self.reply_surbs_left
+    }
+
     /// Handle incoming messages from the mixnet.
     ///
     /// Reads from the underlying `MixnetStream`, parses IPR responses, and
@@ -388,6 +431,8 @@ impl IpMixStream {
             }
             Ok(Some(Ok(data))) => data,
         };
+
+        self.reply_surbs_left -= 1 + (data.len() / REPLY_SURB_BYTES) as i64;
 
         // The IPR mirrors the connect-time version on all traffic (data included),
         // so gate on the negotiated version, not a fixed one. Skip a mismatched

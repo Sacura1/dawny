@@ -497,6 +497,10 @@ fun BrowserScreen(
                             var script: ScriptHandler? = null
                             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                                 WebViewCompat.addDocumentStartJavaScript(this, NO_WEBRTC_JS, setOf("*"))
+                                WebViewCompat.addDocumentStartJavaScript(this, HUGE_READS_JS, setOf("*"))
+                                EARLY_CONNECTIONS.forEach { site ->
+                                    WebViewCompat.addDocumentStartJavaScript(this, connectEarlyScript(site), setOf(site.origin))
+                                }
                                 script = WebViewCompat.addDocumentStartJavaScript(this, providerScript(currentNetwork.chainId), setOf("*"))
                             }
                             tag = script
@@ -1407,6 +1411,71 @@ internal const val NO_WEBRTC_JS = """
   });
 })();
 """
+
+/**
+ * Answers a blockchain read too big for the mixnet at once, as nodes with a size limit do.
+ * To compare routes, PancakeSwap sends a node 2 MB of reads and waits 10 s. The mixnet's
+ * steady rate can't carry that in time, so none of it was ever answered, and it held up
+ * everything else the page asked. Told no, the page prices the swap with small reads.
+ * Only `eth_call` reads are refused, never a transaction.
+ */
+internal const val HUGE_READS_JS = """
+(function () {
+  var LIMIT = 60000, send = window.fetch;
+  if (typeof send !== 'function') return;
+  window.fetch = function (url, options) {
+    var body = options && options.body;
+    if (typeof body === 'string' && body.length > LIMIT && body.slice(0, 200).indexOf('"eth_call"') >= 0) {
+      var answer = '{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"request too large"}}';
+      return Promise.resolve(new Response(answer, { status: 413, headers: { 'content-type': 'application/json' } }));
+    }
+    return send.apply(this, arguments);
+  };
+})();
+"""
+
+/**
+ * Servers a site asks as soon as it opens, and the ones it asks a little later. Sites give a
+ * server about 10 s to answer, counted from before the connection exists, and the first one
+ * through the mixnet takes most of that. Opened when the page starts, they are ready in time.
+ * The connections go through the mixnet like the rest of the page, to servers it asks anyway.
+ */
+internal class EarlyConnections(val origin: String, val first: List<String>, val later: List<String>)
+
+internal val EARLY_CONNECTIONS = listOf(
+    EarlyConnections(
+        origin = "https://pancake.xyz",
+        first = listOf(
+            "https://nodes.pancakeswap.info", "https://bsc-mainnet.nodereal.io",
+            "https://wallet-api.pancakeswap.com", "https://explorer.pancakeswap.com",
+        ),
+        later = listOf(
+            "https://configs.pancakeswap.com", "https://routing-api.pancakeswap.com",
+            "https://thegraph.pancakeswap.com", "https://lb.nodies.app",
+        ),
+    ),
+)
+
+internal fun connectEarlyScript(site: EarlyConnections): String {
+    fun list(servers: List<String>) = servers.joinToString(",", "[", "]") { "'$it'" }
+    return """
+(function () {
+  if (window.top !== window) return;
+  function open(servers) {
+    servers.forEach(function (server) {
+      var hint = document.createElement('link');
+      hint.rel = 'preconnect'; hint.href = server; hint.crossOrigin = 'anonymous';
+      var parent = document.head || document.documentElement;
+      if (!parent) return;
+      parent.appendChild(hint);
+      setTimeout(function () { hint.remove(); }, 500);
+    });
+  }
+  open(${list(site.first)});
+  setTimeout(function () { open(${list(site.later)}); }, 10000);
+})();
+""".trimIndent()
+}
 
 /** The window.ethereum provider, injected before any page script runs. */
 private fun providerScript(chainId: Long): String {

@@ -144,7 +144,10 @@ impl fmt::Display for State {
 /// RFC 6298: (2.1) Until a round-trip time (RTT) measurement has been made for a
 /// segment sent between the sender and receiver, the sender SHOULD
 /// set RTO <- 1 second,
-const RTTE_INITIAL_RTO: u32 = 1000;
+///
+/// Dawny patch: 3 s, as RFC 1122 had it. A round trip through the mixnet takes 1.0 to
+/// 1.3 s at best, so with 1 s almost every new connection was opened twice.
+const RTTE_INITIAL_RTO: u32 = 3000;
 
 // Minimum "safety margin" for the RTO that kicks in when the
 // variance gets very low.
@@ -155,7 +158,9 @@ const RTTE_K: u32 = 4;
 
 // RFC 6298 (2.4): Whenever RTO is computed, if it is less than 1 second, then the
 // RTO SHOULD be rounded up to 1 second.
-const RTTE_MIN_RTO: u32 = 1000;
+//
+// Dawny patch: 2 s, above the mixnet's usual round trip.
+const RTTE_MIN_RTO: u32 = 2000;
 
 // RFC 6298 (2.5) A maximum value MAY be placed on RTO provided it is at least 60
 // seconds

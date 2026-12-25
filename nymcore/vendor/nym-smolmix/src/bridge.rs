@@ -1,6 +1,7 @@
 // Copyright 2024-2026 - Nym Technologies SA <contact@nymtech.net>
 
 use crate::error::SmolmixError;
+use crate::outbox::Outbox;
 use futures::channel::mpsc;
 use futures::StreamExt;
 use nym_ip_packet_requests::codec::MultiIpPacketCodec;
@@ -22,6 +23,15 @@ const RECEIVE_RETRY_DELAY: Duration = Duration::from_secs(1);
 const BUNDLE_MAX: usize = nym_ip_packet_requests::codec::MAX_PACKET_SIZE;
 /// How long a started bundle waits for more packets before it is sent.
 const BUNDLE_WAIT: Duration = nym_ip_packet_requests::codec::BUFFER_TIMEOUT;
+
+/// Dawny patch: how many of our packets may wait in the client's own queue, about half a
+/// second of its sending rate. More stay in the [`Outbox`]; see there for why.
+const CLIENT_QUEUE_MAX: usize = 24;
+/// How often a full client queue is looked at again, and the least time between two
+/// messages while packets wait: the client counts a message only after it was packed.
+const QUEUE_RECHECK: Duration = Duration::from_millis(15);
+/// How often a busy tunnel logs what it held back.
+const STATS_EVERY: Duration = Duration::from_secs(10);
 
 /// Asynchronous bridge between the smoltcp device and the Nym mixnet.
 ///
@@ -118,42 +128,31 @@ impl NymIprBridge {
         result
     }
 
-    /// Sends `first` together with the packets queued behind it (waiting up to
-    /// [`BUNDLE_WAIT`] for more) as one message, each in MultiIpPacketCodec framing, which
-    /// the IPR unpacks. Returns a packet that didn't fit, to start the next bundle.
-    async fn send_bundle(&mut self, first: Vec<u8>, packets_sent: &mut u64) -> Option<Vec<u8>> {
+    /// Sends what waits in `outbox`, up to one message's worth, each packet in
+    /// MultiIpPacketCodec framing, which the IPR unpacks.
+    async fn send_bundle(&mut self, outbox: &mut Outbox, packets_sent: &mut u64) {
         let mut bundle: Vec<u8> = Vec::with_capacity(BUNDLE_MAX);
-        bundle.extend_from_slice(&MultiIpPacketCodec::bundle_one_packet(first.into()));
-        let mut count = 1u64;
-        let mut carry = None;
-        if crate::bridge::bundling() {
-            let deadline = tokio::time::Instant::now() + BUNDLE_WAIT;
-            while bundle.len() < BUNDLE_MAX {
-                #[allow(deprecated)]
-                let next = match self.outgoing_rx.try_next() {
-                    Ok(Some(packet)) => packet,
-                    Ok(None) => break,
-                    Err(_) => match tokio::time::timeout_at(deadline, self.outgoing_rx.next()).await {
-                        Ok(Some(packet)) => packet,
-                        _ => break,
-                    },
-                };
-                if bundle.len() + 2 + next.len() > BUNDLE_MAX {
-                    carry = Some(next);
-                    break;
-                }
-                bundle.extend_from_slice(&MultiIpPacketCodec::bundle_one_packet(next.into()));
-                count += 1;
+        let mut count = 0u64;
+        loop {
+            // The first packet always goes, whatever its size.
+            let room = if count == 0 { usize::MAX } else { BUNDLE_MAX.saturating_sub(bundle.len() + 2) };
+            let Some(packet) = outbox.pop(room) else { break };
+            bundle.extend_from_slice(&MultiIpPacketCodec::bundle_one_packet(packet.into()));
+            count += 1;
+            if !crate::bridge::bundling() {
+                break;
             }
         }
+        if count == 0 {
+            return;
+        }
         trace!(len = bundle.len(), count, "Sending bundle to mixnet");
-        if let Err(e) = self.stream.send_ip_packet(&bundle).await {
+        if let Err(e) = self.stream.send_ip_packets(&bundle, !outbox.is_empty()).await {
             error!("Failed to send packet through mixnet: {e}");
         } else {
             *packets_sent += count;
             debug!(packets_sent = *packets_sent, "Packets sent");
         }
-        carry
     }
 
     /// The select loop proper, split out of [`Self::run`] so an error can
@@ -178,13 +177,25 @@ impl NymIprBridge {
         // absolute, so outgoing traffic that cancels the sleep cannot push the
         // retry past RECEIVE_RETRY_DELAY.
         let mut retry_at: Option<tokio::time::Instant> = None;
-        // A packet that didn't fit in the last bundle starts the next one.
-        let mut carry: Option<Vec<u8>> = None;
+        // Packets not handed to the client yet, and when to look at them next.
+        let mut outbox = Outbox::default();
+        let mut send_at = tokio::time::Instant::now();
+        let mut stats_at = tokio::time::Instant::now() + STATS_EVERY;
 
         loop {
-            if let Some(first) = carry.take() {
-                carry = self.send_bundle(first, &mut packets_sent).await;
-                continue;
+            if stats_at <= tokio::time::Instant::now() {
+                stats_at = tokio::time::Instant::now() + STATS_EVERY;
+                let stats = outbox.take_stats();
+                if stats.longest > 20 || stats.repeats > 0 {
+                    let (bytes, connections, most) = outbox.load();
+                    info!(
+                        "Held back: {} packets in, longest wait {}, {} repeats and {} old acks dropped, {} cleared; \
+                         now {} waiting, {} KB on {} connections, {} KB on one; client queue {}, exit holds {} reply SURBs",
+                        stats.packets, stats.longest, stats.repeats, stats.merged_acks, stats.cleared,
+                        outbox.len(), bytes / 1024, connections, most / 1024,
+                        self.stream.queued_packets(), self.stream.reply_surbs_left()
+                    );
+                }
             }
             tokio::select! {
                 _ = &mut self.shutdown_rx => {
@@ -196,7 +207,23 @@ impl NymIprBridge {
                 // stops matching, and the bridge keeps relaying inbound
                 // packets until told to shut down.
                 Some(packet) = self.outgoing_rx.next() => {
-                    carry = self.send_bundle(packet, &mut packets_sent).await;
+                    let was_empty = outbox.is_empty();
+                    outbox.push(packet);
+                    // Take what is ready already, so a burst is seen as a whole.
+                    #[allow(deprecated)]
+                    while let Ok(Some(packet)) = self.outgoing_rx.try_next() {
+                        outbox.push(packet);
+                    }
+                    if was_empty {
+                        send_at = send_at.max(tokio::time::Instant::now() + BUNDLE_WAIT);
+                    }
+                }
+
+                _ = tokio::time::sleep_until(send_at), if !outbox.is_empty() => {
+                    if self.stream.queued_packets() < CLIENT_QUEUE_MAX {
+                        self.send_bundle(&mut outbox, &mut packets_sent).await;
+                    }
+                    send_at = tokio::time::Instant::now() + QUEUE_RECHECK;
                 }
 
                 result = async {
