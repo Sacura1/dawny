@@ -72,6 +72,16 @@ and it shows how long a request takes through the mixnet compared with going dir
 
 The [routing report](docs/routing-report.md) has the results from a real phone.
 
+### Real transactions, sent through the mixnet
+
+| What | Network | Transaction | Left the Nym network in |
+|---|---|---|---|
+| Send BNB | BNB Smart Chain | [`0xeb4cd66a…85bb5aa4`](https://bscscan.com/tx/0xeb4cd66a9e95c03fcc37ba7a1f875feb577a59730cf670bf65fdd73185bb5aa4) | Netherlands |
+| Send BNB | opBNB | [`0x18e1a2dd…1721c694`](https://opbnb.bscscan.com/tx/0x18e1a2dd1b7cecf0c97e078b86e8a1447f3112f5482e7406ee806a3c1721c694) | Netherlands |
+| Move BNB to opBNB, on a website in Dawny's browser | BNB Smart Chain | [`0x4cf68b03…ad62531f`](https://bscscan.com/tx/0x4cf68b037e86b4626179a5f92d9ca6eac4e0df667784a614215bb0d6ad62531f) | France |
+
+All three were made from one phone on 25 December 2026. The [routing report](docs/routing-report.md#transactions-on-bnb-chain) has the exit each one used.
+
 ## What stays on your phone
 
 - Recovery phrases and private keys, encrypted with your passcode and with a key in Android's hardware keystore. Every transaction is signed on the phone.

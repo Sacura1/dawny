@@ -91,6 +91,25 @@ Everyday use was opening the app, balances, prices, a chart, a website, a questi
 
 [How it was done, the full results and the script](evidence/README.md).
 
+## Transactions on BNB Chain
+
+Three real transactions from the same phone, with the line Dawny's log has for each. Anyone can look them up.
+
+| | Send BNB | Send BNB on opBNB | Move BNB to opBNB, on a website in the browser |
+|---|---|---|---|
+| Transaction | [`0xeb4cd66a…85bb5aa4`](https://bscscan.com/tx/0xeb4cd66a9e95c03fcc37ba7a1f875feb577a59730cf670bf65fdd73185bb5aa4) | [`0x18e1a2dd…1721c694`](https://opbnb.bscscan.com/tx/0x18e1a2dd1b7cecf0c97e078b86e8a1447f3112f5482e7406ee806a3c1721c694) | [`0x4cf68b03…ad62531f`](https://bscscan.com/tx/0x4cf68b037e86b4626179a5f92d9ca6eac4e0df667784a614215bb0d6ad62531f) |
+| Network and block | BNB Smart Chain, 141441223 | opBNB, 220411173 | BNB Smart Chain, 141449760 |
+| Time (UTC) | 25 Dec 2026, 16:33:37 | 25 Dec 2026, 17:28:44 | 25 Dec 2026, 17:37:43 |
+| Amount | 0.0005 BNB | 0.002 BNB | 0.0015 BNB |
+| Sent to | `bsc-dataseed.bnbchain.org` | `opbnb-mainnet-rpc.bnbchain.org` | `bsc-dataseed.bnbchain.org` |
+| Route in the log | Mixnet, 3912 ms | Mixnet, 769 ms | Mixnet, 3808 ms |
+| Exit | `AhBjxdqRM6BM6N1TTUSJN8mTfKwRp6HKbaJD3sV9yEJz` | `GTtg1mUX3dYC41FF5551d4pk9DPxycuVURCQMFevfYJa` | `FZAYbR7fR2RPR8gD2qVvic8ZXwgjbA6fHBaQn4FCHvLt` |
+| Exit address | 185.246.188.209, Netherlands | 185.46.70.123, Netherlands | 137.74.171.154, France |
+
+For the first and third, the leak test passed on the same route a few minutes later, and that is where the exit address comes from. For the second, the address is the one Nym's directory lists for that exit.
+
+The blockchain doesn't record the address a transaction was sent from, so an explorer shows that these happened, not how they got there. The log and the leak test show the route.
+
 ## Speed
 
 Each request was sent 20 times each way, taking turns, after two to warm up. Times are in milliseconds. "95% within" means 19 of 20 answers were at least that fast.
