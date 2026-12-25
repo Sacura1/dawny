@@ -71,8 +71,8 @@ The leak test checks these on your phone. All 9 checks passed on both wallets.
 | 5 | Asking for one wallet on another wallet's route | Refused | Refused |
 | 6 | Blocking every Nym node while the rest of the internet works | Not tried | Nothing sent anywhere else |
 
-- **1 and 2** ran on the phone, on test builds just before 0.2.7. With the block on, the page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did.
-- **3** ran on an Android 14 emulator, where all network traffic can be recorded, on the same test builds.
+- **1 and 2** ran on the phone. "Before" is a test build without the block; "Now" was repeated on 0.2.7. On a test build just before 0.2.7 with the block on, the page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did.
+- **3** ran on an Android 14 emulator, where all network traffic can be recorded, on test builds just before 0.2.7.
 - **4** is a stress test of the code, not of a phone. It found a gap of a few instructions between the connection dropping and the app noticing. The route, the wallet and the connection are now read together, once per request.
 - **5** was already refused by the Nym core. The app's own check in front of it could miss a request in the instant wallets switch, which the same tests found, and now can't.
 - **6** is the second recording below.
