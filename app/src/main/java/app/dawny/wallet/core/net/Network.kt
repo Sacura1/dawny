@@ -10,7 +10,6 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -141,15 +140,33 @@ class DirectTransport : Transport {
 
 /**
  * The single choke point for all of Dawny's network traffic. Nothing else in the app
- * opens a connection. Requests go through the mixnet when it is connected; otherwise
- * they go direct, or are refused when strict privacy mode is on. Every attempt is
- * written to the [TrafficLedger].
+ * opens a connection. Requests go through the mixnet, or wait for it; if it doesn't come up
+ * they are refused. They go direct only in the short window the user opens on purpose, and
+ * for the comparisons in a test the user starts. Every attempt is written to the
+ * [TrafficLedger].
  */
 class NetworkClient(
     val ledger: TrafficLedger,
     private val direct: Transport = DirectTransport(),
     private val lookups: NameLookups = NameLookups.None,
+    private val connectWaitMs: Long = CONNECT_WAIT_MS,
 ) {
+    /**
+     * The tunnel as it stood at one moment. It is replaced as a whole, so a request can't
+     * pair one tunnel's state with another's transport or wallet.
+     */
+    private class Tunnel(
+        val transport: Transport?,
+        val state: MixnetState,
+        /** The wallet the open (or opening) tunnel belongs to; "" when it serves none yet. */
+        val wallet: String,
+    ) {
+        /** What carries requests, only while the tunnel is up. */
+        val open: Transport? get() = transport.takeIf { state == MixnetState.CONNECTED }
+    }
+
+    private val tunnel = MutableStateFlow(Tunnel(null, MixnetState.CONNECTING, ""))
+
     /**
      * Set by the browser: holds its pages still (true) while a test sends a direct request,
      * so they can't use the moment the phone may look names up.
@@ -160,11 +177,6 @@ class NetworkClient(
 
     private val _mixnet = MutableStateFlow(MixnetState.CONNECTING)
     val mixnet: StateFlow<MixnetState> = _mixnet.asStateFlow()
-
-    private var mixnetTransport: Transport? = null
-
-    /** The wallet the open (or opening) tunnel belongs to; "" when it serves none yet. */
-    private val _tunnelWallet = MutableStateFlow("")
 
     /**
      * Dawny never falls back to a direct connection on its own. The only way out is a short
@@ -183,57 +195,56 @@ class NetworkClient(
 
     /** Called by the mixnet controller whenever the tunnel comes up or goes away. */
     fun attachMixnet(transport: Transport?, state: MixnetState, wallet: String) {
-        mixnetTransport = transport
-        _tunnelWallet.value = wallet
+        tunnel.value = Tunnel(transport, state, wallet)
         _mixnet.value = state
     }
 
     /**
      * While the tunnel is still being built, requests wait for it instead of quietly going
      * direct, so nothing leaks during start-up. A wallet's request also waits while the
-     * tunnel is being switched over to that wallet.
+     * tunnel is being switched over to that wallet. Returns the tunnel to decide by.
      */
-    private suspend fun routeWhenReady(wallet: String): Route {
-        fun ready(state: MixnetState, owner: String) =
-            state != MixnetState.CONNECTING && (wallet.isEmpty() || state != MixnetState.CONNECTED || owner == wallet)
-        if (!ready(_mixnet.value, _tunnelWallet.value) && !directAllowed()) {
-            withTimeoutOrNull(CONNECT_WAIT_MS) {
-                combine(_mixnet, _tunnelWallet) { state, owner -> ready(state, owner) }.first { it }
-            }
-        }
-        return currentRoute()
+    private suspend fun tunnelWhenReady(wallet: String): Tunnel {
+        fun ready(t: Tunnel) =
+            t.state != MixnetState.CONNECTING && (wallet.isEmpty() || t.state != MixnetState.CONNECTED || t.wallet == wallet)
+        val now = tunnel.value
+        if (ready(now) || directAllowed()) return now
+        return withTimeoutOrNull(connectWaitMs) { tunnel.first(::ready) } ?: tunnel.value
     }
 
     /** The route the next request would take. */
     fun currentRoute(): Route = when {
-        _mixnet.value == MixnetState.CONNECTED && mixnetTransport != null -> Route.MIXNET
+        tunnel.value.open != null -> Route.MIXNET
         directAllowed() -> Route.DIRECT
         else -> Route.BLOCKED
     }
 
     suspend fun execute(request: HttpRequest): HttpResponse {
         val wallet = currentWalletLabel()
-        val route = routeWhenReady(wallet)
+        // Read once: the route, the wallet check and the transport all come from this.
+        val tunnel = tunnelWhenReady(wallet)
+        val open = tunnel.open
         val host = runCatching { URI(request.url).host }.getOrNull() ?: "unknown"
         val started = System.currentTimeMillis()
         val id = ledger.nextId()
 
-        if (route == Route.MIXNET && wallet.isNotEmpty() && _tunnelWallet.value != wallet) {
-            ledger.record(
-                LedgerEntry(id, started, host, request.purpose, Route.BLOCKED, request.method, 0, 0, 0, false, "Held: another wallet's route is open"),
-            )
-            throw OtherWalletRouteException()
-        }
+        fun refuse(why: String) = ledger.record(
+            LedgerEntry(id, started, host, request.purpose, Route.BLOCKED, request.method, 0, 0, 0, false, why),
+        )
 
-        if (route == Route.BLOCKED) {
-            ledger.record(
-                LedgerEntry(id, started, host, request.purpose, route, request.method, 0, 0, 0, false, "Blocked: the mixnet isn't connected"),
-            )
-            throw BlockedByPrivacyModeException()
+        return when {
+            open != null && wallet.isNotEmpty() && tunnel.wallet != wallet -> {
+                refuse("Held: another wallet's route is open")
+                throw OtherWalletRouteException()
+            }
+            // A tunnel that closes from here on fails the request; it never moves it elsewhere.
+            open != null -> send(open, request, Route.MIXNET, host, started, id)
+            directAllowed() -> send(direct, request, Route.DIRECT, host, started, id)
+            else -> {
+                refuse("Blocked: the mixnet isn't connected")
+                throw BlockedByPrivacyModeException()
+            }
         }
-
-        val transport = if (route == Route.MIXNET) mixnetTransport ?: direct else direct
-        return send(transport, request, route, host, started, id)
     }
 
     /**
@@ -271,8 +282,7 @@ class NetworkClient(
         body: ByteArray? = null,
         headers: Map<String, String> = emptyMap(),
     ): HttpResponse {
-        val transport = mixnetTransport.takeIf { _mixnet.value == MixnetState.CONNECTED }
-            ?: throw IOException("The mixnet isn't connected")
+        val transport = tunnel.value.open ?: throw IOException("The mixnet isn't connected")
         val host = runCatching { URI(url).host }.getOrNull() ?: "unknown"
         val request = HttpRequest(url, purpose, method, body, headers, PROBE_MIXNET_MS, PROBE_MIXNET_MS)
         return send(transport, request, Route.MIXNET, host, System.currentTimeMillis(), ledger.nextId())
