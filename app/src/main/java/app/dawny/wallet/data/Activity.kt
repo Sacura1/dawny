@@ -178,6 +178,7 @@ class ActivityRepository(
         if (watchers[hash]?.isActive == true) return
         watchers[hash] = scope.launch {
             var attempt = 0
+            var overtaken = 0
             while (attempt < 120) {
                 val record = find(hash) ?: return@launch
                 if (record.status != TxStatus.PENDING) return@launch
@@ -204,6 +205,16 @@ class ActivityRepository(
                         }
                     }
                     return@launch
+                }
+                // Once a later transaction has settled under the same number, this one never
+                // can. Nodes can lag behind each other, so that has to hold several times.
+                if (answer.isSuccess && record.nonce >= 0 && attempt >= 10) {
+                    val settled = runCatching { forWallet(record.from) { rpc.settledNonce(network, record.from) } }.getOrNull()
+                    if (settled != null) overtaken = if (settled.toLong() > record.nonce) overtaken + 1 else 0
+                    if (overtaken >= 5) {
+                        markFailed(hash, "Another transaction was sent in its place, so this one didn't happen")
+                        return@launch
+                    }
                 }
                 attempt++
                 delay(if (attempt < 20) 2_000 else 6_000)

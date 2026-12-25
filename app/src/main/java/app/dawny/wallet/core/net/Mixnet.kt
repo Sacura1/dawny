@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -77,8 +78,25 @@ class MixnetException(message: String?) : IOException(message)
 class NymTransport(
     private val onSuccess: () -> Unit,
     private val onFailure: () -> Unit,
+    /** A transaction has had no answer for a while. */
+    private val onSlow: () -> Unit,
 ) : Transport {
-    override suspend fun execute(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
+    override suspend fun execute(request: HttpRequest): HttpResponse {
+        if (request.purpose != Purpose.BROADCAST) return carry(request)
+        return coroutineScope {
+            val slow = launch {
+                delay(SLOW_BROADCAST_MS)
+                onSlow()
+            }
+            try {
+                carry(request)
+            } finally {
+                slow.cancel()
+            }
+        }
+    }
+
+    private suspend fun carry(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
         var url = request.url
         var method = request.method
         var body = request.body
@@ -131,6 +149,9 @@ class NymTransport(
 
     private companion object {
         const val MAX_REDIRECTS = 3
+
+        /** Most transactions are answered in 1 to 4 seconds. */
+        const val SLOW_BROADCAST_MS = 8_000L
 
         /** Mixnet round trips add seconds of deliberate delay; give requests room for it. */
         fun mixnetTimeout(requested: Int): Int = maxOf(requested * 3, 45_000)
@@ -225,6 +246,7 @@ class MixnetController(
                 checkTunnel()
             }
         },
+        onSlow = ::checkTunnel,
     )
 
     /**
@@ -345,6 +367,8 @@ class MixnetController(
         consecutiveFailures.set(0)
         scope.launch(Dispatchers.IO) {
             if (!NymNative.loaded) return@launch
+            // First, so requests cut off by the disconnect wait for the new tunnel.
+            publish(MixnetStatus(MixnetState.CONNECTING, rerouting = everConnected, switchingWallet = _status.value.switchingWallet))
             runCatching { NymNative.disconnect() }
             connectLoop()
         }

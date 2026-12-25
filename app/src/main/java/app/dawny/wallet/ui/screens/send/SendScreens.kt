@@ -590,7 +590,7 @@ fun TxStatusScreen(
                         when (current) {
                             is SendPhase.Signing -> "Signing"
                             is SendPhase.Broadcasting -> "Broadcasting"
-                            is SendPhase.Pending -> "Confirming"
+                            is SendPhase.Pending -> if (current.answered) "Confirming" else "Still checking"
                             is SendPhase.Confirmed -> "Sent"
                             is SendPhase.Failed -> "Transfer failed"
                         },
@@ -602,7 +602,9 @@ fun TxStatusScreen(
                         when (current) {
                             is SendPhase.Confirmed -> "$amountText is on its way to ${EthAddress.short(draft.recipient)}."
                             is SendPhase.Failed -> current.message
-                            is SendPhase.Pending -> "Waiting for ${draft.network.displayName} to include your transaction. This usually takes a few seconds."
+                            is SendPhase.Pending ->
+                                if (current.answered) "Waiting for ${draft.network.displayName} to include your transaction. This usually takes a few seconds."
+                                else "The connection dropped before ${draft.network.displayName} answered, so your transaction may have gone through. Dawny keeps checking. Don't send it again until this settles."
                             else -> "Sending $amountText to ${EthAddress.short(draft.recipient)}"
                         },
                         style = Dawny.type.body,
@@ -697,7 +699,7 @@ private fun StepList(phase: SendPhase) {
     val stage = when (phase) {
         is SendPhase.Signing -> 0
         is SendPhase.Broadcasting -> 1
-        is SendPhase.Pending -> 2
+        is SendPhase.Pending -> if (phase.answered) 2 else 1
         is SendPhase.Confirmed -> 3
         is SendPhase.Failed -> if (phase.hash == null) -1 else 2
     }

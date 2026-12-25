@@ -58,7 +58,8 @@ sealed interface SendPhase {
     val quote: TransferQuote
     data class Signing(override val quote: TransferQuote) : SendPhase
     data class Broadcasting(override val quote: TransferQuote) : SendPhase
-    data class Pending(override val quote: TransferQuote, val hash: String) : SendPhase
+    /** [answered] is false while no node has said it has the transaction. */
+    data class Pending(override val quote: TransferQuote, val hash: String, val answered: Boolean = true) : SendPhase
     data class Confirmed(override val quote: TransferQuote, val hash: String) : SendPhase
     data class Failed(override val quote: TransferQuote, val message: String, val hash: String?) : SendPhase
 }
@@ -155,7 +156,8 @@ class TransferService(
                 key = null
 
                 _phase.value = SendPhase.Broadcasting(quote)
-                val hash = rpc.sendTransaction(draft.network, signed)
+                val broadcast = rpc.sendTransaction(draft.network, signed)
+                val hash = broadcast.hash
                 activity.add(
                     TxRecord(
                         hash = hash,
@@ -173,7 +175,7 @@ class TransferService(
                         viaAgent = draft.viaAgent,
                     ),
                 )
-                _phase.value = SendPhase.Pending(quote, hash)
+                _phase.value = SendPhase.Pending(quote, hash, broadcast.confirmed)
                 draft.agentDraftId?.let { _agentSent.tryEmit(it to hash) }
 
                 val final = activity.records

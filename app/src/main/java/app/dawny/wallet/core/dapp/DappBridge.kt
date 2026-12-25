@@ -184,6 +184,12 @@ class DappBridge(private val container: AppContainer) {
                 ?.let { runCatching { BigInteger(it.removePrefix("0x"), 16).toLong() }.getOrNull() }
                 ?.let { ChainNetwork.byChainId(it) }
                 ?: throw ProviderError(4902, "Dawny supports BNB Smart Chain, opBNB and BSC Testnet")
+            // A site can add a network just to swap its nodes for others, to promise
+            // protection from trading bots, say. Dawny keeps using its own, so saying yes
+            // would make that promise false.
+            if (method == "wallet_addEthereumChain" && wantsOtherNodes(target, params)) {
+                throw ProviderError(4200, "Dawny uses its own nodes for ${target.displayName}, so this site's nodes weren't added")
+            }
             if (target != network) switchNetwork(target)
             JsonNull
         }
@@ -324,7 +330,7 @@ class DappBridge(private val container: AppContainer) {
             TransactionSigner.sign(LegacyTransaction(tx.nonce, tx.gasPrice, tx.gasLimit, to, value, data, network.chainId), key)
         }
         val hash = try {
-            container.rpc.sendTransaction(network, signed)
+            container.rpc.sendTransaction(network, signed).hash
         } catch (e: RpcException) {
             throw ProviderError(-32603, e.message ?: "The network rejected the transaction")
         }
@@ -437,5 +443,20 @@ class DappBridge(private val container: AppContainer) {
             // Already signed elsewhere; Dawny only relays it, the same as any node would.
             "eth_sendRawTransaction",
         )
+    }
+}
+
+/** Public nodes that serve the plain network, the same as Dawny's own. */
+private val PLAIN_NODES = listOf("bnbchain.org", "binance.org", "defibit.io", "ninicoin.io", "publicnode.com")
+
+/** Whether a wallet_addEthereumChain request asks for nodes that aren't just the plain network's. */
+internal fun wantsOtherNodes(network: ChainNetwork, params: JsonArray): Boolean {
+    val urls = ((params.firstOrNull() as? JsonObject)?.get("rpcUrls") as? JsonArray)
+        ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+        .orEmpty()
+    fun host(url: String) = runCatching { java.net.URI(url.trim()).host?.lowercase() }.getOrNull()
+    val own = network.rpcUrls.mapNotNull(::host)
+    return urls.isNotEmpty() && urls.map(::host).none { h ->
+        h != null && (h in own || PLAIN_NODES.any { h == it || h.endsWith(".$it") })
     }
 }

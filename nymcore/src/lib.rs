@@ -882,10 +882,13 @@ pub async fn request(
         return Err(OTHER_WALLET.to_string());
     }
     let started = Instant::now();
-    let result = tokio::time::timeout(timeout, core.send(method, url, headers, body))
-        .await
-        .map_err(|_| format!("The mixnet request timed out after {}s", timeout.as_secs()))
-        .and_then(|r| r);
+    let result = tokio::select! {
+        done = tokio::time::timeout(timeout, core.send(method, url, headers, body)) => done
+            .map_err(|_| format!("The mixnet request timed out after {}s", timeout.as_secs()))
+            .and_then(|r| r),
+        // A tunnel that was taken down never answers; waiting on it only wastes time.
+        _ = core.until_closed() => Err("The mixnet route was replaced".to_string()),
+    };
     if let Err(e) = &result {
         let host = url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_string));
         tracing::warn!(

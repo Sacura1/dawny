@@ -2,6 +2,7 @@ package app.dawny.wallet.core.chain
 
 import app.dawny.wallet.core.net.BlockedByPrivacyModeException
 import app.dawny.wallet.core.net.NetworkClient
+import app.dawny.wallet.core.net.OtherWalletRouteException
 import app.dawny.wallet.core.net.Purpose
 import java.io.IOException
 import java.math.BigInteger
@@ -21,6 +22,9 @@ import kotlinx.serialization.json.Json
 /** A JSON-RPC error returned by the node, e.g. "insufficient funds for gas". */
 /** A node's error answer; [code] and [data] (revert data, say) are passed on to dApps as-is. */
 class RpcException(message: String, val code: Int? = null, val data: JsonElement? = null) : IOException(message)
+
+/** A transaction that went out. Not [confirmed] when no node has said it has it yet. */
+data class Broadcast(val hash: String, val confirmed: Boolean)
 
 data class TxReceipt(
     val status: Boolean,
@@ -51,31 +55,38 @@ class JsonRpcClient(private val net: NetworkClient) {
         var lastError: IOException? = null
         for (url in network.rpcUrls) {
             try {
-                val response = net.postJson(url, body, purpose)
-                if (!response.isSuccessful) {
-                    lastError = IOException("Node returned HTTP ${response.code}")
-                    continue
-                }
-                val obj = json.parseToJsonElement(response.text()).jsonObject
-                val error = obj["error"]
-                if (error != null && error !is JsonNull) {
-                    val message = (error as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull ?: error.toString()
-                    val code = (error as? JsonObject)?.get("code")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
-                    // A node-level error is the answer, not a reason to try another endpoint.
-                    throw RpcException(message, code, (error as? JsonObject)?.get("data"))
-                }
-                return obj["result"] ?: JsonNull
+                return ask(network, url, body, purpose)
             } catch (e: RpcException) {
+                // A node-level error is the answer, not a reason to try another endpoint.
                 throw e
             } catch (e: BlockedByPrivacyModeException) {
                 throw e
             } catch (e: IOException) {
                 lastError = e
-            } catch (e: IllegalArgumentException) {
-                lastError = IOException("Unexpected response from ${network.shortName} node")
             }
         }
         throw lastError ?: IOException("No RPC endpoint reachable")
+    }
+
+    /** One call to one node. */
+    private suspend fun ask(network: ChainNetwork, url: String, body: String, purpose: Purpose): JsonElement {
+        val response = net.postJson(url, body, purpose)
+        if (!response.isSuccessful) throw IOException("Node returned HTTP ${response.code}")
+        val obj = try {
+            json.parseToJsonElement(response.text()).jsonObject
+        } catch (_: IllegalArgumentException) {
+            throw IOException("Unexpected response from ${network.shortName} node")
+        }
+        val error = obj["error"]
+        if (error != null && error !is JsonNull) {
+            val fields = error as? JsonObject
+            throw RpcException(
+                fields?.get("message")?.jsonPrimitive?.contentOrNull ?: error.toString(),
+                fields?.get("code")?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                fields?.get("data"),
+            )
+        }
+        return obj["result"] ?: JsonNull
     }
 
     /**
@@ -185,21 +196,51 @@ class JsonRpcClient(private val net: NetworkClient) {
         },
     ).quantity()
 
+    /** The latest nonce settled on chain. */
+    suspend fun settledNonce(network: ChainNetwork, address: String): BigInteger =
+        call(network, "eth_getTransactionCount", params(address, "latest")).quantity()
+
     /**
-     * Broadcasts [signed] and returns its hash. When a node takes it but its answer gets
-     * lost, the next node refuses the same transaction as a repeat. That is still a sent
-     * transaction: calling it failed could make someone pay twice.
+     * Broadcasts [signed]. When the tunnel drops on the way, the same signed transaction
+     * goes out again through the new one. It has one hash and one nonce, so however many
+     * nodes get it, it can only happen once.
+     *
+     * A node may also have taken it and its answer got lost. That is still a sent
+     * transaction: calling it failed could make someone pay twice. So this only throws when
+     * the transaction was refused or never left the phone; when nobody can tell, the
+     * result says so.
      */
-    suspend fun sendTransaction(network: ChainNetwork, signed: SignedTransaction): String =
-        try {
-            call(network, "eth_sendRawTransaction", params(signed.rawHex), Purpose.BROADCAST).jsonPrimitive.content
-        } catch (e: BlockedByPrivacyModeException) {
-            throw e // Held before it left the phone.
-        } catch (e: IOException) {
-            val repeat = e is RpcException && listOf("already known", "known transaction").any { it in e.message.orEmpty().lowercase() }
-            if (!repeat && !isOnNetwork(network, signed.hash)) throw e
-            signed.hash
+    suspend fun sendTransaction(network: ChainNetwork, signed: SignedTransaction): Broadcast {
+        val body = buildJsonObject {
+            put("jsonrpc", "2.0")
+            put("id", ++counter)
+            put("method", "eth_sendRawTransaction")
+            put("params", params(signed.rawHex))
+        }.toString()
+        // Set once a try ended without an answer: from then on a node may have it.
+        var mayBeSent = false
+        rounds@ for (round in 1..BROADCAST_ROUNDS) {
+            for (url in network.rpcUrls) {
+                try {
+                    ask(network, url, body, Purpose.BROADCAST)
+                    return Broadcast(signed.hash, confirmed = true)
+                } catch (e: RpcException) {
+                    val message = e.message.orEmpty().lowercase()
+                    val known = "already known" in message || "known transaction" in message
+                    if (known || isOnNetwork(network, signed.hash)) return Broadcast(signed.hash, confirmed = true)
+                    if (!mayBeSent) throw e
+                    break@rounds
+                } catch (e: IOException) {
+                    // These two are refused inside the app, before anything is sent.
+                    val held = e is BlockedByPrivacyModeException || e is OtherWalletRouteException
+                    if (held && !mayBeSent) throw e
+                    if (held) break@rounds
+                    mayBeSent = true
+                }
+            }
         }
+        return Broadcast(signed.hash, confirmed = isOnNetwork(network, signed.hash))
+    }
 
     private suspend fun isOnNetwork(network: ChainNetwork, hash: String): Boolean =
         try {
@@ -218,6 +259,11 @@ class JsonRpcClient(private val net: NetworkClient) {
             gasUsed = obj["gasUsed"]?.quantity() ?: BigInteger.ZERO,
             effectiveGasPrice = obj["effectiveGasPrice"]?.takeIf { it !is JsonNull }?.quantity(),
         )
+    }
+
+    private companion object {
+        /** Times every node is tried with a transaction nobody answers for. */
+        const val BROADCAST_ROUNDS = 2
     }
 
     private fun params(vararg values: String) = JsonArray(values.map { JsonPrimitive(it) })
