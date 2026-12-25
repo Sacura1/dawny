@@ -322,13 +322,11 @@ private fun NetworkPill(container: AppContainer, network: ChainNetwork, onClick:
     val c = Dawny.colors
     // The smoothed status: a quick switch to a new exit doesn't flicker the dot.
     val shown by container.mixnet.shown.collectAsStateWithLifecycle()
-    val directUntil by container.net.directUntil.collectAsStateWithLifecycle()
-    val route = remember(shown, directUntil) { container.net.currentRoute() }
+    val route = remember(shown) { container.net.currentRoute() }
     val dot = when {
         shown.state == app.dawny.wallet.core.net.MixnetState.CONNECTED -> c.success
         shown.state == app.dawny.wallet.core.net.MixnetState.CONNECTING -> c.brand
         route == Route.MIXNET -> c.success
-        route == Route.DIRECT -> c.warning
         else -> c.error
     }
     val interaction = remember { MutableInteractionSource() }
@@ -740,8 +738,7 @@ private fun NetworkSheet(container: AppContainer, current: ChainNetwork, onDismi
         Notice(
             text = when (route) {
                 Route.MIXNET -> "Requests are routed through the Nym mixnet."
-                Route.DIRECT -> "You allowed direct connections for a few minutes. They end when the mixnet reconnects."
-                Route.BLOCKED -> "Requests wait for the Nym mixnet. Nothing goes out until it connects."
+                else -> "Requests wait for the Nym mixnet. Nothing goes out until it connects."
             },
             kind = if (route == Route.MIXNET) ToastKind.Success else ToastKind.Info,
             modifier = Modifier.padding(horizontal = ScreenPadding),

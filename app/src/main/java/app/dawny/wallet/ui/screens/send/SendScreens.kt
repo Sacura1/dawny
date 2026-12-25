@@ -500,7 +500,7 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
             Notice(
                 text = when (route) {
                     Route.MIXNET -> "This transaction will be broadcast through the Nym mixnet."
-                    else -> "Broadcast goes direct to the BNB Chain node: the Nym mixnet isn't connected yet."
+                    else -> "The Nym mixnet isn't connected yet. This transaction waits for it and is never sent another way."
                 },
                 kind = if (route == Route.MIXNET) ToastKind.Success else ToastKind.Info,
                 icon = Icons.Rounded.Shield,

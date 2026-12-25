@@ -54,7 +54,7 @@ data class LeakReport(
  * 2. sites see the exit's address, not the phone's,
  * 3. DNS for app traffic is resolved inside the tunnel,
  * 4. no app flow has gone direct since the tunnel came up,
- * 5. strict mode is guarding against fallback,
+ * 5. a request made while the tunnel is down is refused, not sent directly,
  * 6. web pages can't open connections that skip the mixnet,
  * 7. one wallet's requests can't travel another wallet's route,
  * 8. the exit is a node registered on the Nym network,
@@ -183,11 +183,6 @@ class LeakTest(
                 )
                 add(
                     when {
-                        net.directAllowed() -> LeakCheck(
-                            "DNS stays inside the tunnel",
-                            "You allowed direct connections for a few minutes, which includes looking names up",
-                            CheckResult.WARN,
-                        )
                         // The phone was asked for a name that exists, and should have refused.
                         !withContext(Dispatchers.IO) { SystemLookups.refused(LOOKUP_HOST) } -> LeakCheck(
                             "DNS stays inside the tunnel",
@@ -228,17 +223,17 @@ class LeakTest(
                     },
                 )
                 add(
-                    if (!net.directAllowed()) {
+                    if (refusesWithoutMixnet()) {
                         LeakCheck(
                             "No fallback to direct",
-                            "If the mixnet drops, requests wait for it or are blocked. Nothing goes direct on its own.",
+                            "A wallet request was tried as if the mixnet were down. Dawny refused it and sent nothing. No setting changes that.",
                             CheckResult.PASS,
                         )
                     } else {
                         LeakCheck(
                             "No fallback to direct",
-                            "You allowed direct connections for a few minutes. They end when the mixnet reconnects.",
-                            CheckResult.WARN,
+                            "A wallet request could leave without the mixnet",
+                            CheckResult.FAIL,
                         )
                     },
                 )
@@ -376,4 +371,30 @@ class LeakTest(
             ip.split('.').let { if (it.size == 4) "${it[0]}.${it[1]}.•.•" else ip }
         }
     }
+}
+
+/**
+ * Runs a wallet request through the app's own way out in every state but connected, with a
+ * stand-in for the direct connection that only counts. True when each one was refused and
+ * the stand-in was never used.
+ */
+internal suspend fun refusesWithoutMixnet(): Boolean {
+    var sent = 0
+    val counting = object : Transport {
+        override suspend fun execute(request: HttpRequest): HttpResponse {
+            sent++
+            return HttpResponse(200, ByteArray(0))
+        }
+    }
+    val net = NetworkClient(TrafficLedger(), direct = counting, connectWaitMs = 0)
+    val refused = MixnetState.entries.filter { it != MixnetState.CONNECTED }.all { state ->
+        net.attachMixnet(null, state, "")
+        try {
+            net.execute(HttpRequest("https://rpc.example/", Purpose.RPC))
+            false
+        } catch (_: BlockedByPrivacyModeException) {
+            true
+        }
+    }
+    return refused && sent == 0
 }

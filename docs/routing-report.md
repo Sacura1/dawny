@@ -26,7 +26,6 @@ You can make your own: open the **Privacy** tab, run the leak test and the speed
 
 - **Connecting to Nym.** The phone has to reach the mixnet before it can use it. The entry gateway and Nym's directory see the phone's address, but not what it asks for or from whom.
 - **The two tests.** Comparing with a direct connection takes a direct request. They ask for public data and never mention a wallet. Dawny says what they show and asks you before each one.
-- **When you allow it.** If the mixnet is down, you can choose to go direct for up to 10 minutes. Dawny never does this by itself, and it ends as soon as the mixnet is back.
 
 ## The address a website sees
 
@@ -54,7 +53,7 @@ Both times, the test also made a request for a different wallet on the open rout
 
 - **One way out.** All of the wallet's requests go through a single class, `NetworkClient`. If the mixnet isn't connected, it holds the request or refuses it. [Tests](../app/src/test/java/app/dawny/wallet/FailClosedTest.kt) send 40,000 requests while the connection is cut and restored over and over, and check that none goes direct.
 - **No UDP for the app.** WebRTC in a web page ignores the browser's proxy and would show the site your real address. Dawny has Android refuse these connections for the whole app ([`udp_block.rs`](../nymcore/src/udp_block.rs)).
-- **No name lookups by the phone.** A page can ask the phone to look up another site's address, which your carrier would see. Dawny turns those lookups off ([`SystemLookups.kt`](../app/src/main/java/app/dawny/wallet/core/net/SystemLookups.kt)). They are only on during a test's direct request, or while you have allowed direct connections. Pages are paused during the tests.
+- **No name lookups by the phone.** A page can ask the phone to look up another site's address, which your carrier would see. Dawny turns those lookups off ([`SystemLookups.kt`](../app/src/main/java/app/dawny/wallet/core/net/SystemLookups.kt)). They are only on during a test's direct request. Pages are paused during the tests.
 - **One wallet per route.** The Nym core refuses a request for any wallet other than the one the route belongs to.
 - **A record of everything.** The Privacy tab lists the wallet's requests and the sites each page contacts, with the route each one took.
 
@@ -62,20 +61,22 @@ The leak test checks these on your phone. All 9 checks passed on both wallets.
 
 ### Trying to break it
 
-| | Attempt | Before | Now |
-|---|---|---|---|
-| 1 | WebRTC, from a page | Real address found | Nothing found |
-| 2 | WebRTC, from a hidden frame in a page | Real address found | Nothing found |
-| 3 | A page making the phone look up a name | Seen on the network | Not seen |
-| 4 | Sending 40,000 requests while the mixnet connection keeps dropping | 1,183 went direct | None went direct |
-| 5 | Asking for one wallet on another wallet's route | Refused | Refused |
-| 6 | Blocking every Nym node while the rest of the internet works | Not tried | Nothing sent anywhere else |
+| | Attempt | Result |
+|---|---|---|
+| 1 | WebRTC, from a page | Real address not found |
+| 2 | WebRTC, from a hidden frame in a page | Real address not found |
+| 3 | A page making the phone look up a name | Nothing seen on the network |
+| 4 | Sending 40,000 requests while the mixnet connection keeps dropping | None went direct |
+| 5 | Asking for one wallet on another wallet's route | Refused |
+| 6 | Blocking every Nym node while the rest of the internet works | Nothing sent anywhere else |
 
-- **1 and 2** ran on the phone. "Before" is a test build without the block; "Now" was repeated on 0.2.7. On a test build just before 0.2.7 with the block on, the page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did.
-- **3** ran on an Android 14 emulator, where all network traffic can be recorded, on test builds just before 0.2.7.
-- **4** is a stress test of the code, not of a phone. It found a gap of a few instructions between the connection dropping and the app noticing. The route, the wallet and the connection are now read together, once per request.
-- **5** was already refused by the Nym core. The app's own check in front of it could miss a request in the instant wallets switch, which the same tests found, and now can't.
+- **1 and 2** ran on the phone. The page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did. With the protection switched off in a test build, the same page does find the address, so the test would catch a leak.
+- **3** ran on an Android 14 emulator, where all network traffic can be recorded.
+- **4** is a stress test of the code, not of a phone. The route, the wallet and the connection are read together, once per request, so a connection that drops halfway can't change where a request goes.
+- **5** is refused twice: by the app, and by the Nym core behind it.
 - **6** is the second recording below.
+
+The wider set of page attempts in 1 and 2, and test 3, ran on test builds from just before 0.2.7.
 
 ## Recorded from outside the app
 
@@ -93,15 +94,15 @@ Everyday use was opening the app, balances, prices, a chart, a website, a questi
 
 ## Heavy websites stay on the mixnet
 
-Nym sends packets at a steady rate, so an observer can't tell a busy phone from an idle one. A heavy site can ask for more than that rate carries. On a large exchange site, 2,609 packets were waiting to leave the phone after a minute, and no price ever arrived.
+Nym sends packets at a steady rate, so an observer can't tell a busy phone from an idle one. A heavy site can ask for more than that rate carries, and its packets would pile up on the phone.
 
-Dawny fixes this without touching Nym's sending rate, packet sizes or cover traffic:
+Dawny handles this without touching Nym's sending rate, packet sizes or cover traffic:
 
 - **Packets wait in Dawny's own line** once Nym's is about half a second long. Data sent twice is dropped while it waits, and website lookups and new connections go first ([`outbox.rs`](../nymcore/vendor/nym-smolmix/src/outbox.rs)).
 - **Resends allow for the mixnet's round trip**, so a normal answer isn't treated as lost.
 - **Oversized blockchain reads are refused at once**, as many nodes do. The site then asks smaller questions. Transactions are never refused.
 
-On the same site, Nym's line then stayed under 30 packets. In three of the four runs on a working route, the price arrived 25 to 40 seconds after the amount was typed, and matched the price on the blockchain. The fourth was still loading after 48 seconds.
+On a large exchange site, Nym's line stayed under 30 packets. In three of the four runs on a working route, the price arrived 25 to 40 seconds after the amount was typed, and matched the price on the blockchain. The fourth was still loading after 48 seconds.
 
 ## Transactions on BNB Chain
 

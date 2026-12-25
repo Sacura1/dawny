@@ -9,6 +9,7 @@ import app.dawny.wallet.core.net.OtherWalletRouteException
 import app.dawny.wallet.core.net.Purpose
 import app.dawny.wallet.core.net.Route
 import app.dawny.wallet.core.net.TrafficLedger
+import app.dawny.wallet.core.net.refusesWithoutMixnet
 import app.dawny.wallet.core.net.Transport
 import app.dawny.wallet.core.net.forWallet
 import java.io.IOException
@@ -127,20 +128,7 @@ class FailClosedTest {
     }
 
     @Test
-    fun theWindowTheUserOpensIsRecordedAsDirect() = runBlocking {
-        val net = client()
-        net.attachMixnet(null, MixnetState.ERROR, "")
-        net.setDirectUntil(System.currentTimeMillis() + 60_000)
-        net.execute(request())
-        assertEquals(1, direct.sent.get())
-        assertEquals(Route.DIRECT, net.ledger.entries.value.first().route)
-
-        net.setDirectUntil(0)
-        try {
-            net.execute(request())
-            fail("The window was closed")
-        } catch (_: BlockedByPrivacyModeException) {
-        }
-        assertEquals(1, direct.sent.get())
+    fun theLeakTestSeesThatNothingFallsBack() = runBlocking {
+        assertTrue(refusesWithoutMixnet())
     }
 }

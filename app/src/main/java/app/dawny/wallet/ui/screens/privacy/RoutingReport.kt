@@ -29,7 +29,6 @@ import kotlinx.serialization.json.put
 internal class RoutingReport(
     private val entries: List<LedgerEntry>,
     private val status: MixnetStatus,
-    private val directWindow: Boolean,
     private val leak: LeakReport?,
     private val speed: SpeedReport?,
     /** The route each wallet had when the leak test last ran on it, in the order wallets are listed. */
@@ -41,7 +40,8 @@ internal class RoutingReport(
     private fun at(time: Long) = stamp.format(Date(time))
 
     private val tests = entries.count { it.isTestComparison }
-    private val allowed = entries.count { it.route == Route.DIRECT && !it.isTestComparison }
+    /** Nothing can send these; counted from the log so a report would show it if something did. */
+    private val strays = entries.count { it.route == Route.DIRECT && !it.isTestComparison }
     private val broadcasts = entries.filter { it.purpose == Purpose.BROADCAST && it.route == Route.MIXNET }.let { sent ->
         Timing(answered = sent.filter { it.ok }.map { it.durationMs }, failures = sent.filter { !it.ok }.map { it.error ?: "failed" })
     }
@@ -51,7 +51,7 @@ internal class RoutingReport(
         appendLine("Version ${BuildConfig.VERSION_NAME}  ·  generated ${stamp.format(now)}${if (device.isEmpty()) "" else "  ·  $device"}")
         appendLine()
         appendLine("Transport")
-        appendLine("- Nym mixnet: ${status.state.name.lowercase()}  ·  fallback to direct: ${if (directWindow) "allowed by the user for a few minutes" else "never"}")
+        appendLine("- Nym mixnet: ${status.state.name.lowercase()}  ·  fallback to direct: never")
         status.info?.let {
             appendLine("- Exit (IP Packet Router): ${it.exit}")
             appendLine("- Tunnel address: ${it.tunnelIpv4} / ${it.tunnelIpv6}")
@@ -98,7 +98,7 @@ internal class RoutingReport(
         appendLine("Outside the mixnet, and why")
         appendLine("- Connecting to Nym itself: the phone reaches its entry gateway and Nym's directory directly, and finds them with encrypted lookups at public name services, because that is how it gets into the mixnet. They see the phone's address, not what it asks for or from whom.")
         appendLine("- Tests the user started: $tests direct requests, sent to compare with the same request through the mixnet. They ask for public data and name no wallet.")
-        appendLine("- Requests the user allowed while the mixnet was down: $allowed. Dawny never does this on its own.")
+        appendLine("- Any other direct requests: $strays")
         appendLine()
         appendLine("Flows by purpose")
         entries.groupBy { it.purpose }.forEach { (purpose, list) ->
@@ -128,7 +128,6 @@ internal class RoutingReport(
             put("generated", stamp.format(now))
             put("mixnet", status.state.name)
             put("exit", status.info?.exit)
-            put("directWindowOpen", directWindow)
             leak?.let { leak ->
                 put("leakTest", buildJsonObject {
                     put("ranAt", at(leak.ranAt))
@@ -176,7 +175,7 @@ internal class RoutingReport(
             if (broadcasts.attempts > 0) put("transactions", buildJsonObject { put("mixnet", timing(broadcasts)) })
             put("directRequests", buildJsonObject {
                 put("tests", tests)
-                put("allowedByUser", allowed)
+                put("other", strays)
             })
             put("requests", list(entries) { entry ->
                 put("at", at(entry.startedAt))

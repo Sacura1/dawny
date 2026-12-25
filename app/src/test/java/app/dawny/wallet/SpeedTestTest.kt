@@ -107,11 +107,6 @@ class SpeedTestTest {
 
         assertEquals(listOf(true to true), duringRequest)
         assertEquals(false to false, allowed to held)
-
-        net.setDirectUntil(System.currentTimeMillis() + 60_000)
-        assertTrue(allowed)
-        net.setDirectUntil(0)
-        assertEquals(false, allowed)
     }
 
     @Test
@@ -189,13 +184,14 @@ class SpeedTestTest {
             ExitNode("abc", "node one", "CH", listOf("203.0.113.7"), registered = true, isExit = true),
         )
         val report = RoutingReport(
-            entries, MixnetStatus(MixnetState.CONNECTED), false, leak, speed,
+            entries, MixnetStatus(MixnetState.CONNECTED), leak, speed,
             listOf(SeenRoute("abc", "203.0.113.7", "CH", 0), SeenRoute("def", "203.0.113.9", "DE", 0)),
         )
 
         val text = report.text()
         assertTrue(text.contains("Tests the user started: $direct direct requests"))
-        assertTrue(text.contains("allowed while the mixnet was down: 0"))
+        assertTrue(text.contains("fallback to direct: never"))
+        assertTrue(text.contains("Any other direct requests: 0"))
         assertTrue(text.contains("Wallet 2: exit def, sites saw 203.0.113.9 DE"))
         speed.flows.forEach { assertTrue(text.contains(it.label)) }
 

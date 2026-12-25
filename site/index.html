@@ -83,7 +83,7 @@
           <article class="card reveal">
             <div class="ic ic-green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2.5"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
             <h3>Fails closed</h3>
-            <p>If the mixnet drops, Dawny waits instead of quietly going direct. Going direct is your call, and it switches itself off after ten minutes.</p>
+            <p>If the mixnet drops, Dawny waits and reconnects. Nothing goes direct, and there is no setting that changes that.</p>
           </article>
           <article class="card reveal">
             <div class="ic ic-ember"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/></svg></div>
@@ -180,7 +180,7 @@
           </details>
           <details>
             <summary>What happens if the mixnet is down?</summary>
-            <p>Dawny waits and reconnects. It never falls back to a direct connection on its own. If you're in a hurry you can allow direct connections for ten minutes, and the app tells you clearly while that's on.</p>
+            <p>Dawny waits and reconnects. It never falls back to a direct connection, and there is no setting that lets it. Your funds are safe on the blockchain in the meantime.</p>
           </details>
           <details>
             <summary>What does the agent see?</summary>

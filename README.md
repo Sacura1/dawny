@@ -32,9 +32,9 @@ Your phone wraps each request in layers of encryption and sends it through five 
 
 This covers everything: balance checks, gas estimates, transactions, prices, token logos, the agent, and every page in the built-in browser. Even website addresses are looked up inside the tunnel, so your mobile carrier or Wi-Fi provider doesn't see which sites you visit.
 
-### It never quietly goes direct
+### If the mixnet is down, it waits
 
-If the mixnet drops, Dawny waits and reconnects. Nothing is sent outside the mixnet on its own.
+If the mixnet drops, Dawny waits and reconnects. Your wallet's requests are never sent around it, and no setting changes that.
 
 ### Your wallets can't be linked to each other
 
@@ -63,7 +63,7 @@ The **leak test** proves it on your own phone. It checks that:
 2. websites see the exit's address instead of yours,
 3. website addresses are looked up inside the tunnel,
 4. nothing has gone direct since the tunnel came up,
-5. nothing will fall back to a direct connection on its own,
+5. nothing can fall back to a direct connection,
 6. websites in the browser can't open a connection that goes around the mixnet,
 7. a request for another wallet is refused on the current wallet's route,
 8. the exit is a node registered on the Nym network,

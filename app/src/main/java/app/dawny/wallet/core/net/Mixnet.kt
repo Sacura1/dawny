@@ -339,28 +339,6 @@ class MixnetController(
         }
     }
 
-    private var directJob: Job? = null
-
-    /**
-     * Lets requests go direct for [durationMs] while the mixnet is down. The user asks for
-     * this explicitly; it ends by itself, or as soon as the tunnel connects.
-     */
-    fun allowDirect(durationMs: Long = DIRECT_WINDOW_MS) {
-        val until = System.currentTimeMillis() + durationMs
-        net.setDirectUntil(until)
-        directJob?.cancel()
-        directJob = scope.launch {
-            delay(durationMs)
-            net.setDirectUntil(0)
-        }
-    }
-
-    fun endDirect() {
-        directJob?.cancel()
-        directJob = null
-        net.setDirectUntil(0)
-    }
-
     /** Tears the tunnel down and builds a fresh one. */
     fun reconnect() {
         if (_status.value.state == MixnetState.UNAVAILABLE) return
@@ -429,7 +407,6 @@ class MixnetController(
     }
 
     private fun publish(status: MixnetStatus) {
-        if (status.state == MixnetState.CONNECTED) endDirect()
         _status.value = status
         net.attachMixnet(if (status.state == MixnetState.CONNECTED) transport else null, status.state, wallet)
         updateShown(status)
@@ -469,7 +446,6 @@ class MixnetController(
 
     private companion object {
         const val CONNECT_TIMEOUT_MS = 300_000
-        const val DIRECT_WINDOW_MS = 10 * 60_000L
         const val FAILURES_BEFORE_RECONNECT = 4
         const val PROBE_TIMEOUT_MS = 12_000
         const val REROUTE_GRACE_MS = 8_000L

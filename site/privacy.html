@@ -25,7 +25,7 @@
     <div class="wrap">
       <div class="kicker">Legal</div>
       <h1>Privacy policy</h1>
-      <p class="updated">Last updated 20 December 2026</p>
+      <p class="updated">Last updated 25 December 2026</p>
 
       <div class="summary">
         <h2>The short version</h2>
@@ -62,7 +62,7 @@
       </ul>
 
       <h2>Information sent over the network</h2>
-      <p>To show balances and send transactions a wallet has to talk to outside services. By default all of Dawny's traffic goes through the <a href="https://nym.com" rel="noopener">Nym mixnet</a>, which hides your IP address from those services and from the mix nodes in between. If the mixnet is unavailable, Dawny waits rather than connecting directly.</p>
+      <p>To show balances and send transactions a wallet has to talk to outside services. Dawny's traffic goes through the <a href="https://nym.com" rel="noopener">Nym mixnet</a>, which hides your IP address from those services and from the mix nodes in between. If the mixnet is unavailable, Dawny waits rather than connecting directly.</p>
       <table>
         <thead><tr><th>Service</th><th>What it receives</th><th>Why</th></tr></thead>
         <tbody>
@@ -72,7 +72,7 @@
           <tr><td>Websites you open in the in-app browser</td><td>What any website receives when you visit it, minus your IP address</td><td>To show the page; known trackers are blocked</td></tr>
         </tbody>
       </table>
-      <p><b>Going direct.</b> You can choose to allow direct connections for ten minutes when the mixnet is down. While that's on, the services above can see your IP address. The app shows clearly when it's on, and it turns off on its own.</p>
+      <p><b>The two tests.</b> The leak test and the speed comparison compare the mixnet with a direct connection, so they send a few direct requests for public data. The services they ask (Cloudflare, Amazon, BNB Chain nodes, CoinGecko and GitHub) can see your IP address in those requests, but no wallet address. The app explains this and asks you each time. From version 0.2.7, nothing else can be sent directly, apart from the connection to Nym itself.</p>
       <p><b>Blockchains are public.</b> Transactions you send are recorded permanently on the public blockchain, visible to anyone. Neither we nor anyone else can delete them.</p>
 
       <h2 id="agent">The Dawny agent</h2>

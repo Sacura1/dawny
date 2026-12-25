@@ -290,7 +290,7 @@ private fun LedgerEntry.routeExplanation(): String = when {
         "Sent through the Nym mixnet. The server saw the mixnet exit, not your IP address."
     }
     route == Route.DIRECT ->
-        "Sent directly, because you allowed direct connections for a few minutes. The server could see your IP address."
+        "Sent directly. The server could see your IP address."
     else -> "Held back because the mixnet wasn't connected. Nothing was sent."
 }
 

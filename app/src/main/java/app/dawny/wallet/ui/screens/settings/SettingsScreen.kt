@@ -242,8 +242,7 @@ fun SettingsScreen(
                     title = "Network privacy",
                     subtitle = when (container.net.currentRoute()) {
                         Route.MIXNET -> "Routed through the Nym mixnet"
-                        Route.DIRECT -> "Direct until the Nym mixnet connects"
-                        Route.BLOCKED -> "Strict mode: blocked until the mixnet connects"
+                        else -> "Waiting for the Nym mixnet"
                     },
                 )
                 Hairline(Modifier.padding(start = 66.dp))

@@ -218,7 +218,6 @@ fun BrowserScreen(
     val toast = LocalToast.current
     val bridge = container.dapps
     val mixnet by container.mixnet.status.collectAsStateWithLifecycle()
-    val directUntil by container.net.directUntil.collectAsStateWithLifecycle()
     val pending by bridge.pending.collectAsStateWithLifecycle()
 
     var address by remember { mutableStateOf("") }
@@ -241,11 +240,10 @@ fun BrowserScreen(
     // True while the WebView's proxy is Dawny's mixnet proxy. While the tunnel is down that
     // proxy holds connections for a short while, then refuses them: nothing leaks direct.
     var armed by remember { mutableStateOf(false) }
-    var directActive by remember { mutableStateOf(false) }
     var connections by remember { mutableIntStateOf(0) }
     val proxySupported = remember { WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE) }
-    // Pages wait for the mixnet like everything else, unless the user opened a direct window.
-    val blocked = !routed && !directActive
+    // Pages wait for the mixnet like everything else.
+    val blocked = !routed
     // An open page rides out a mixnet reconnect instead of being torn down and reloaded,
     // which would throw away whatever the site was doing (a wallet connect, say).
     val reconnecting = blocked && armed && webView != null
@@ -259,18 +257,9 @@ fun BrowserScreen(
     val siteOrigin = page?.let { origin(address.ifEmpty { it }) }
     val siteConnected = remember(siteOrigin, connections, pending) { siteOrigin != null && bridge.isConnected(siteOrigin, wallet.address) }
 
-    LaunchedEffect(directUntil) {
-        val left = directUntil - System.currentTimeMillis()
-        directActive = left > 0
-        if (left > 0) {
-            delay(left)
-            directActive = false
-        }
-    }
-
     // Page traffic through the mixnet: point every WebView at the core's CONNECT proxy. It
-    // stays pointed there while the mixnet reconnects; only the user's direct window lifts it.
-    LaunchedEffect(mixnet.state, proxySupported, directActive) {
+    // stays pointed there while the mixnet reconnects.
+    LaunchedEffect(mixnet.state, proxySupported) {
         if (!proxySupported) {
             routed = false
             armed = false
@@ -278,23 +267,18 @@ fun BrowserScreen(
         }
         val executor = ContextCompat.getMainExecutor(context)
         val connected = mixnet.state == MixnetState.CONNECTED
-        if (connected || !directActive) {
-            val port = withContext(Dispatchers.IO) { runCatching { NymNative.startProxy() }.getOrDefault(0) }
-            if (port > 0) {
-                if (!connected) routed = false
-                ProxyController.getInstance().setProxyOverride(
-                    ProxyConfig.Builder().addProxyRule("127.0.0.1:$port").build(),
-                    executor,
-                ) {
-                    armed = true
-                    routed = connected
-                }
-                return@LaunchedEffect
-            }
+        val port = withContext(Dispatchers.IO) { runCatching { NymNative.startProxy() }.getOrDefault(0) }
+        val ready = port > 0
+        if (!ready || !connected) routed = false
+        if (!ready) armed = false
+        // Without the core's proxy, a port nothing listens on: pages reach nobody.
+        ProxyController.getInstance().setProxyOverride(
+            ProxyConfig.Builder().addProxyRule("127.0.0.1:${if (ready) port else NO_PROXY_PORT}").build(),
+            executor,
+        ) {
+            armed = ready
+            routed = ready && connected
         }
-        routed = false
-        armed = false
-        ProxyController.getInstance().clearProxyOverride(executor) {}
     }
 
     // Tell connected pages when the account or network changes.
@@ -613,14 +597,14 @@ fun BrowserScreen(
                                     if (isTracker(host)) return blockedTracker()
                                     // With the proxy armed, requests wait in it for the tunnel (and fail
                                     // closed there), so a reconnect doesn't break half-loaded pages.
-                                    if (!armed && !container.net.directAllowed()) {
+                                    if (!armed) {
                                         return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), "".byteInputStream())
                                     }
                                     if (seenHosts.add(host)) {
                                         container.ledger.record(
                                             LedgerEntry(
                                                 container.ledger.nextId(), System.currentTimeMillis(), host, Purpose.DAPP,
-                                                if (armed) Route.MIXNET else Route.DIRECT, request.method ?: "GET",
+                                                Route.MIXNET, request.method ?: "GET",
                                                 0, 0, 0, true, null,
                                             ),
                                         )
@@ -1338,10 +1322,13 @@ private fun normalize(input: String): String? {
     return if ('.' in host) withScheme else null
 }
 
-/** Analytics and ad hosts that dApps load; blocked in the in-app browser. */
+/** The "discard" port, where no phone app answers. */
+private const val NO_PROXY_PORT = 9
+
 /** Ends the user agent, like MetaMask's in-app browser does; see where it is set. */
 private const val IN_APP_BROWSER_UA = "MetaMaskMobile"
 
+/** Analytics and ad hosts that dApps load; blocked in the in-app browser. */
 private val trackerDomains = setOf(
     "google-analytics.com", "googletagmanager.com", "analytics.google.com", "doubleclick.net",
     "googlesyndication.com", "googleadservices.com", "posthog.com", "i.posthog.com", "segment.io",

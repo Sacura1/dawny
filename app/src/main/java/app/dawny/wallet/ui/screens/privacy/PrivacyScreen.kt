@@ -89,7 +89,6 @@ import app.dawny.wallet.ui.theme.Dawny
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Requests listed on the tab itself; the rest are one tap away. */
@@ -102,10 +101,6 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
     val scope = rememberCoroutineScope()
     val entries by container.ledger.entries.collectAsStateWithLifecycle()
     val status by container.mixnet.shown.collectAsStateWithLifecycle()
-    val directUntil by container.net.directUntil.collectAsStateWithLifecycle()
-    val now by rememberNow(active = directUntil > 0)
-    val directLeft = (directUntil - now).coerceAtLeast(0)
-    var confirmDirect by remember { mutableStateOf(false) }
     var confirmLeakTest by remember { mutableStateOf(false) }
     var confirmSpeedTest by remember { mutableStateOf(false) }
     var sharing by remember { mutableStateOf(false) }
@@ -123,15 +118,6 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
     // are listed as TEST, not counted as direct traffic.
     val counted = entries.filterNot { it.isTestComparison }
 
-    if (confirmDirect) {
-        DirectSheet(
-            onDismiss = { confirmDirect = false },
-            onConfirm = {
-                confirmDirect = false
-                container.mixnet.allowDirect()
-            },
-        )
-    }
     if (confirmLeakTest) {
         LeakTestSheet(
             onDismiss = { confirmLeakTest = false },
@@ -157,7 +143,7 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
                 sharing = false
                 val seen = container.leakTest.walletRoutes.value
                 val routing = RoutingReport(
-                    entries, status, directLeft > 0, report, speed,
+                    entries, status, report, speed,
                     walletRoutes = wallets.mapNotNull { seen[it.address.lowercase()] },
                     device = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}",
                 )
@@ -181,10 +167,7 @@ fun PrivacyTab(container: AppContainer, onViewAll: () -> Unit) {
             item {
                 StatusCard(
                     status = status,
-                    directLeft = directLeft,
                     onReconnect = { container.mixnet.reconnect() },
-                    onAllowDirect = { confirmDirect = true },
-                    onEndDirect = { container.mixnet.endDirect() },
                 )
             }
 
@@ -265,21 +248,13 @@ private fun SectionHeader(title: String, trailing: String? = null) {
 @Composable
 private fun StatusCard(
     status: MixnetStatus,
-    directLeft: Long,
     onReconnect: () -> Unit,
-    onAllowDirect: () -> Unit,
-    onEndDirect: () -> Unit,
 ) {
     val c = Dawny.colors
     val state = status.state
     val connected = state == MixnetState.CONNECTED
-    val direct = directLeft > 0 && !connected
-    // Offer the way out only once the mixnet has really failed, not during a normal start-up.
-    val stuck = state == MixnetState.ERROR || state == MixnetState.UNAVAILABLE ||
-        (state == MixnetState.CONNECTING && status.attempt > 1)
     val accent = when {
         connected -> c.success
-        direct -> c.warning
         state == MixnetState.CONNECTING -> c.brand
         else -> c.error
     }
@@ -317,7 +292,7 @@ private fun StatusCard(
                 Text("NYM MIXNET", style = Dawny.type.overline, color = c.textTertiary)
                 VSpace(2.dp)
                 Text(
-                    if (direct) "Direct for ${formatLeft(directLeft)}" else when (state) {
+                    when (state) {
                         MixnetState.CONNECTED -> "Connected"
                         MixnetState.CONNECTING -> when {
                             status.switchingWallet -> "Opening wallet route"
@@ -332,9 +307,7 @@ private fun StatusCard(
                     color = c.textPrimary,
                 )
             }
-            if (direct) {
-                PillAction(text = "End", onClick = onEndDirect, icon = Icons.Rounded.Shield)
-            } else if (state == MixnetState.CONNECTED || state == MixnetState.ERROR) {
+            if (state == MixnetState.CONNECTED || state == MixnetState.ERROR) {
                 PillAction(
                     text = if (connected) "Reconnect" else "Try now",
                     onClick = onReconnect,
@@ -358,9 +331,7 @@ private fun StatusCard(
 
         VSpace(16.dp)
         Text(
-            if (direct) {
-                "Requests go direct because you allowed it, so servers can see your IP address. Dawny switches back as soon as the mixnet connects."
-            } else when (state) {
+            when (state) {
                 MixnetState.CONNECTED ->
                     "Every request travels five hops. Servers see the exit, never your IP address."
                 MixnetState.CONNECTING -> if (status.switchingWallet) {
@@ -385,14 +356,6 @@ private fun StatusCard(
             style = Dawny.type.bodySmall,
             color = c.textSecondary,
         )
-        if (stuck && !direct) {
-            VSpace(16.dp)
-            DawnyButton(
-                "Go online without Nym for 10 minutes",
-                onClick = onAllowDirect,
-                kind = ButtonKind.Secondary,
-            )
-        }
     }
 }
 
@@ -440,33 +403,6 @@ private fun RoutePath() {
                         .background(c.success.copy(alpha = 0.4f)),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun DirectSheet(onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    val c = Dawny.colors
-    DawnySheet(onDismiss = onDismiss, title = "Go online without Nym?") {
-        Column(Modifier.padding(horizontal = ScreenPadding)) {
-            Text(
-                "For the next 10 minutes, requests go straight to RPC nodes and APIs instead of through the mixnet. " +
-                    "They will see your IP address and can link it to your wallet addresses.",
-                style = Dawny.type.bodySmall,
-                color = c.textSecondary,
-            )
-            VSpace(10.dp)
-            Text(
-                "Use this only if you must move funds while the mixnet is down. It ends on its own, or as soon as the mixnet reconnects, and every direct request is marked in the log.",
-                style = Dawny.type.bodySmall,
-                color = c.textSecondary,
-            )
-            VSpace(20.dp)
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                DawnyButton("Keep waiting", onClick = onDismiss, kind = ButtonKind.Secondary, modifier = Modifier.weight(1f))
-                DawnyButton("Go direct", onClick = onConfirm, modifier = Modifier.weight(1f))
-            }
-            VSpace(16.dp)
         }
     }
 }
@@ -943,24 +879,5 @@ private fun RecentRequests(entries: List<LedgerEntry>, onOpen: (LedgerEntry) -> 
 
 // ---------------------------------------------------------------------------------------
 // Helpers
-
-private fun formatLeft(ms: Long): String {
-    val total = (ms + 999) / 1000
-    return "%d:%02d".format(Locale.US, total / 60, total % 60)
-}
-
-/** Current time, ticking once a second while [active]. */
-@Composable
-private fun rememberNow(active: Boolean): androidx.compose.runtime.State<Long> {
-    val now = remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(active) {
-        while (active) {
-            now.value = System.currentTimeMillis()
-            delay(1000)
-        }
-        now.value = System.currentTimeMillis()
-    }
-    return now
-}
 
 private val clock = SimpleDateFormat("HH:mm", Locale.US)
