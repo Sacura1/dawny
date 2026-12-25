@@ -1,75 +1,118 @@
 # Routing report
 
-What Dawny sends, which way it goes, and how to check it yourself. The measurements are from a Samsung Galaxy S9 (Android 10) on Wi-Fi, running version 0.2.7 on 24 December 2026.
+What Dawny sends, which way it goes, and how to check it yourself. The measurements are from a Samsung Galaxy S9 (Android 10) on Wi-Fi, running version 0.2.7 on 25 December 2026, unless a section says otherwise.
 
-You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon.
+You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon. It comes as text or as JSON.
 
 ## Every kind of request
 
 | Request | Goes to | Route |
 |---|---|---|
-| Balances, fees and history | BNB Smart Chain and opBNB nodes | Mixnet |
-| Sending a transaction | BNB Smart Chain and opBNB nodes | Mixnet |
-| Prices and charts | CoinGecko, Binance market data | Mixnet |
-| Token logos | GitHub | Mixnet |
-| Agent messages | Dawny's agent service | Mixnet |
+| Balances, fees and history on BNB Smart Chain | `bsc-dataseed.bnbchain.org`, or if it doesn't answer `bsc-dataseed1.defibit.io`, `bsc-dataseed1.ninicoin.io` | Mixnet |
+| Balances, fees and history on opBNB | `opbnb-mainnet-rpc.bnbchain.org`, or if it doesn't answer `opbnb-rpc.publicnode.com` | Mixnet |
+| Sending a transaction | The same nodes | Mixnet |
+| Prices | `api.coingecko.com` | Mixnet |
+| Price charts | `data-api.binance.vision`, `api.coingecko.com` | Mixnet |
+| Token logos | `raw.githubusercontent.com` | Mixnet |
+| Agent messages | Dawny's agent service on Cloudflare | Mixnet |
 | Websites in the browser | The site and whatever it loads | Mixnet |
 | Looking up website addresses | Public name services | Mixnet |
 | Connecting to Nym | Entry gateway, Nym's directory, encrypted name lookups | Direct |
-| Leak test and speed comparison | Cloudflare, BNB Chain nodes, CoinGecko, GitHub | Both, to compare |
+| Leak test | `cloudflare-dns.com`, `checkip.amazonaws.com` | Both, to compare |
+| Leak test, looking up the exit | Nym's directory of nodes | Mixnet |
+| Speed comparison | BNB Chain nodes, `api.coingecko.com`, `raw.githubusercontent.com` | Both, to compare |
 
 ### Why some requests are direct
 
 - **Connecting to Nym.** The phone has to reach the mixnet before it can use it. The entry gateway and Nym's directory see the phone's address, but not what it asks for or from whom.
-- **The two tests.** Comparing with a direct connection takes a direct request. They only run when you tap the button, ask for public data, and never mention a wallet.
+- **The two tests.** Comparing with a direct connection takes a direct request. They ask for public data and never mention a wallet. Dawny says what they show and asks you before each one.
 - **When you allow it.** If the mixnet is down, you can choose to go direct for up to 10 minutes. Dawny never does this by itself, and it ends as soon as the mixnet is back.
 
 ## The address a website sees
 
-Both requests went to the same Cloudflare page, which replies with the address it was contacted from.
+Two services run by different companies were each asked which address they were contacted from, once directly and once through the mixnet.
 
-| | Address seen |
-|---|---|
-| Without the mixnet | The phone's own address (left out here) |
-| Through the mixnet | 217.60.194.67, the Nym exit |
+| Asked | Without the mixnet | Through the mixnet |
+|---|---|---|
+| Cloudflare | The phone's own address (left out here) | 157.173.36.4, Portugal |
+| Amazon | The phone's own address | 157.173.36.4 |
+
+A different address alone could belong to any proxy. This one belongs to the Nym network: [Nym's public directory](https://mainnet-node-status-api.nymtech.cc/v2/gateways/22g32g1dJX6Cxof8KTns9zNmSXKU2NQYaPYLvEun1ABN) lists it as the address of the exit Dawny was using. The leak test makes this check itself, through the mixnet.
+
+## Each wallet has its own route
+
+The leak test ran on two wallets in the same app, from the same phone.
+
+| | Exit | Address websites saw |
+|---|---|---|
+| Wallet 1 | [`22g32g1d…Eun1ABN`](https://mainnet-node-status-api.nymtech.cc/v2/gateways/22g32g1dJX6Cxof8KTns9zNmSXKU2NQYaPYLvEun1ABN) | 157.173.36.4, Portugal |
+| Wallet 2 | [`5xJ7ZgHG…R9e6m4q`](https://mainnet-node-status-api.nymtech.cc/v2/gateways/5xJ7ZgHGnbwZX9VFMVjcK2j99374wEJfUgevZR9e6m4q) | 91.226.227.36, Netherlands |
+
+Both times, the test also made a request for a different wallet on the open route. It was refused before anything was sent.
 
 ## What stops a request going around the mixnet
 
-- **One way out.** All of the wallet's requests go through a single class, `NetworkClient`. If the mixnet isn't connected, it holds the request or refuses it.
+- **One way out.** All of the wallet's requests go through a single class, `NetworkClient`. If the mixnet isn't connected, it holds the request or refuses it. [Tests](../app/src/test/java/app/dawny/wallet/FailClosedTest.kt) send 40,000 requests while the connection is cut and restored over and over, and check that none goes direct.
 - **No UDP for the app.** WebRTC in a web page ignores the browser's proxy and would show the site your real address. Dawny has Android refuse these connections for the whole app ([`udp_block.rs`](../nymcore/src/udp_block.rs)).
 - **No name lookups by the phone.** A page can ask the phone to look up another site's address, which your carrier would see. Dawny turns those lookups off ([`SystemLookups.kt`](../app/src/main/java/app/dawny/wallet/core/net/SystemLookups.kt)). They are only on during a test's direct request, or while you have allowed direct connections. Pages are paused during the tests.
 - **One wallet per route.** The Nym core refuses a request for any wallet other than the one the route belongs to.
 - **A record of everything.** The Privacy tab lists the wallet's requests and the sites each page contacts, with the route each one took.
 
-The leak test checks these on your phone. All 8 checks passed in this run.
+The leak test checks these on your phone. All 9 checks passed on both wallets.
 
 ### Trying to break it
 
-A test page tried to get around the mixnet, first without the block that stops each attempt and then with it. These ran on test builds just before 0.2.7.
+| | Attempt | Before | Now |
+|---|---|---|---|
+| 1 | WebRTC, from a page | Real address found | Nothing found |
+| 2 | WebRTC, from a hidden frame in a page | Real address found | Nothing found |
+| 3 | A page making the phone look up a name | Seen on the network | Not seen |
+| 4 | Sending 40,000 requests while the mixnet connection keeps dropping | 1,183 went direct | None went direct |
+| 5 | Asking for one wallet on another wallet's route | Refused | Refused |
+| 6 | Blocking every Nym node while the rest of the internet works | Not tried | Nothing sent anywhere else |
 
-| Attempt | Without the block | With it |
-|---|---|---|
-| WebRTC, from the page | Real address found | Nothing found |
-| WebRTC, from a hidden frame | Real address found | Nothing found |
-| Making the phone look up a name | Seen on the network | Not seen |
+- **1 and 2** ran on the phone, on test builds just before 0.2.7. With the block on, the page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did.
+- **3** ran on an Android 14 emulator, where all network traffic can be recorded, on the same test builds.
+- **4** is a stress test of the code, not of a phone. It found a gap of a few instructions between the connection dropping and the app noticing. The route, the wallet and the connection are now read together, once per request.
+- **5** was already refused by the Nym core. The app's own check in front of it could miss a request in the instant wallets switch, which the same tests found, and now can't.
+- **6** is the second recording below.
 
-With the UDP block on, the page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did.
+## Recorded from outside the app
 
-The name lookup test ran on an Android 14 emulator, where all network traffic can be recorded. The others ran on the phone.
+Dawny's own log can only show what Dawny knows about. So Android was set to copy every packet the app sent, by any means, and the copies were sorted by where they went. This ran on an Android 14 emulator.
+
+| Recording | To Nym | Finding Nym | Anywhere else |
+|---|---|---|---|
+| Everyday use, 9 minutes | 24,851 packets | 1,958 packets | **0** |
+| Every Nym node blocked, 2 minutes | 396 packets, trying to reconnect | 1,290 packets | **0** |
+| Leak test, as a check on the recorder | 5,636 packets | 1,362 packets | 1 connection, the test's own |
+
+Everyday use was opening the app, balances, prices, a chart, a website, a question to the agent and a second wallet. The last recording shows the method works: the leak test makes a direct request on purpose, and the recorder caught it.
+
+[How it was done, the full results and the script](evidence/README.md).
 
 ## Speed
 
-Each request was sent three times each way. The table shows the middle result, with all three in brackets, in milliseconds. The first is usually slower because it opens a new connection.
+Each request was sent 20 times each way, taking turns, after two to warm up. Times are in milliseconds. "95% within" means 19 of 20 answers were at least that fast.
 
-| Request | Through the mixnet | Direct |
-|---|---|---|
-| BNB Smart Chain fee | **888** (3172, 888, 748) | **415** (2267, 398, 415) |
-| BNB price | **1169** (7639, 769, 1169) | **199** (882, 199, 186) |
-| Token logo | **1362** (4801, 1067, 1362) | **253** (803, 253, 232) |
-| opBNB fee | **1181** (3618, 1181, 990) | No answer |
+| Request | Mixnet, middle | 95% within | Direct, middle | 95% within | Answered (mixnet / direct) |
+|---|---|---|---|---|---|
+| BNB Smart Chain fee | **1003** | 1113 | **316** | 342 | 20 / 20 |
+| BNB Smart Chain token read | **871** | 1111 | **324** | 506 | 20 / 20 |
+| opBNB fee | **1064** | 1575 | **236** | 259 | 20 / 20 |
+| BNB price | **946** | 1328 | **194** | 288 | 11 / 11 |
+| Token logo | **1825** | 2745 | **256** | 283 | 20 / 20 |
 
-The direct opBNB request failed because the Wi-Fi's own name service couldn't find the address at the time. In a run 20 minutes earlier it took **976** (6203, 915, 976) through the mixnet and **465** (2387, 465, 451) direct.
+The first request to a service takes longer, because it opens a new connection: 3.5 to 6.4 seconds through the mixnet for opBNB, prices and logos, and 1.1 to 3.8 seconds directly.
 
-## What a site can still see
+CoinGecko limits how often it answers, and turned away 9 of the 20 price requests each way. The app asks far less often than the test does.
 
-The mixnet hides where a request comes from, not what is in it. A blockchain node still sees the wallet address you ask about, a site still sees what you do on it, and transactions are public on BNB Chain.
+Sending a transaction isn't timed directly. Dawny never sends one outside the mixnet, not even to measure it.
+
+## Limits
+
+- **What you ask is still visible to whoever answers.** The mixnet hides where a request comes from, not what is in it. A blockchain node still sees the wallet address you ask about, a site still sees what you do on it, and transactions are public on BNB Chain.
+- **Your network can see that you use Nym.** It sees a connection to an entry gateway, not what goes through it.
+- **Opening the app takes a few seconds longer.** Building a route took 7.5 to 8.9 seconds in these runs. On a slow connection it takes longer, because Nym sends a steady stream of cover traffic.
+- **Exits are run by volunteers and some fail.** Dawny checks that an exit passes traffic before using it, and moves to another if it stops. Requests wait in the meantime.
+- **The speed results are one phone on one network on one day.** Yours will differ, so the test is in the app.
