@@ -4,7 +4,7 @@ A private, self-custody wallet for BNB Chain, for Android.
 
 Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The blockchain nodes, price services and websites it talks to never see your IP address, and they can't tell which wallets belong to the same person.
 
-**[Get Dawny on Google Play](https://play.google.com/store/apps/details?id=app.dawny.wallet)** · [Website](https://dawnywallet.com)
+**[Get Dawny on Google Play](https://play.google.com/store/apps/details?id=app.dawny.wallet)** · [Website](https://dawnywallet.com) · [Demo video](https://youtu.be/c1GA3bepXz8) · [Routing report](docs/routing-report.md)
 
 ## What you can do with it
 
@@ -66,8 +66,9 @@ The **leak test** proves it on your own phone. It checks that:
 5. nothing will fall back to a direct connection on its own,
 6. websites in the browser can't open a connection that goes around the mixnet,
 7. a request for another wallet is refused on the current wallet's route,
+8. the exit is a node registered on the Nym network,
 
-and it shows how long a request takes through the mixnet compared with going direct. The **speed comparison** does the same for requests the wallet really makes.
+and it shows how long a request takes through the mixnet compared with going direct. The **speed comparison** does the same for requests the wallet really makes. Both have to send a few direct requests to compare with, so Dawny explains that and asks before it starts either one.
 
 The [routing report](docs/routing-report.md) has the results from a real phone.
 
@@ -131,3 +132,7 @@ dawny.agentUrl=https://your-worker.example.workers.dev
 ```
 
 Without it, the app works normally and the agent is turned off.
+
+## License
+
+Dawny is open source under the [Apache License 2.0](LICENSE). It includes work by others under their own licenses, listed in [NOTICE](NOTICE).

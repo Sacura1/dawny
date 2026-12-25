@@ -1,0 +1,16 @@
+Dawny
+Copyright 2026 Dawny
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+This repository includes work by others, under their own licenses:
+
+- nymcore/vendor/nym-sdk and nymcore/vendor/nym-smolmix
+  Copyright Nym Technologies SA. Apache License 2.0. Modified for Dawny; the
+  changes are marked "Dawny patch" in the code.
+- nymcore/vendor/smoltcp
+  0BSD. Modified for Dawny. See nymcore/vendor/smoltcp/LICENSE-0BSD.txt.
+- Inter (app/src/main/res/font, site/fonts)
+  SIL Open Font License 1.1. See licenses/Inter-OFL.txt.
+- JetBrains Mono (app/src/main/res/font)
+  SIL Open Font License 1.1. See licenses/JetBrainsMono-OFL.txt.
