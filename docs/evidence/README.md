@@ -2,7 +2,7 @@
 
 Dawny's log shows what Dawny knows it sent. These recordings show what Android says it sent: every packet from the app's user id, whichever part of the app made it and on any network interface.
 
-They were made on 25 December 2026 with a test build of 0.2.7 on an Android 14 emulator, where root access makes this possible.
+The first three were made on 25 December 2026 with a test build of 0.2.7 on an Android 14 emulator, where root access makes this possible.
 
 ## How
 
@@ -14,7 +14,7 @@ ip6tables -I OUTPUT -m owner --uid-owner $APP_UID -j NFLOG --nflog-group 30
 tcpdump -i nflog:30 -w app.pcap
 ```
 
-The rule picks packets by Dawny's own user id. Something another app sends because of Dawny, such as Google Play services, wouldn't be in these three recordings.
+The rule picks packets by Dawny's own user id. Something another app sends because of Dawny, such as Google Play services, wouldn't be in the first three. The [fourth](#4-googles-scam-site-check) looks at that.
 
 [`analyze_capture.py`](analyze_capture.py) then sorted them by destination, using Nym's public list of its nodes and the server name each connection asked for. Traffic that stays on the phone, between the browser and Dawny's own proxy, is left out.
 
@@ -88,3 +88,24 @@ Outside the mixnet and not part of reaching it: 1
 ```
 
 `nym-exit.ch-8.spectredao.net` is a node on Nym's list that also answers on an address the list leaves out, so its name was given to the script.
+
+## 4. Google's scam-site check
+
+Android's browser can warn about known scam sites. Dawny doesn't do that check itself: Google Play services does, so the recordings above wouldn't show it. This time the firewall copied every packet from every app, each marked with the app that sent it:
+
+```sh
+iptables -I OUTPUT ! -o lo -j NFLOG --nflog-group 31
+ip6tables -I OUTPUT ! -o lo -j NFLOG --nflog-group 31
+```
+
+This ran on 26 December 2026 on the same emulator, with Google Play Protect on, which the check needs. UDP to port 443 was blocked, so Google's services used connections whose server names can be read. The pages were Google's own [test pages](https://testsafebrowsing.appspot.com) for malware, phishing and unwanted software.
+
+| Pages opened in Dawny | Runs | Google Play services contacted `safebrowsing.googleapis.com` |
+|---|---|---|
+| Test pages, two in each run | 3 | Never |
+| Ordinary sites, two in each run | 3 | Never |
+
+- To be sure the recorder would catch it, a copy of Dawny with the check on was recorded once before these runs and once after. Both times the contact with Google was recorded, directly from the phone.
+- In the six runs, Google Play services had no connection to Dawny. It did contact Google for its own purposes (`android.googleapis.com` and its notification service).
+- Dawny sent 48,864 packets, all to Nym nodes, Nym's directory and encrypted name services. The exception is six records the recorder saved incomplete, with no address to read. Two node addresses missing from Nym's list were matched by the names of nodes on it. Another 14 packets had no app marked. They went to a Nym node, name services or the local network, apart from one with no destination address.
+- The browser's usage statistics are turned off too. No upload of them was seen in any run, including the two with the check on, so these recordings don't test that setting.

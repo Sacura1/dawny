@@ -4,13 +4,16 @@ What Dawny sends, which way it goes, and how to check it yourself. The measureme
 
 | Result | Device | Build |
 |---|---|---|
-| Leak test, wallet routes, speed | Galaxy S9, Android 10 | Test build of 0.2.7, commit not recorded |
-| Transactions | Galaxy S9, Android 10 | Test builds of 0.2.7, commits not recorded |
-| Web page attempts 1 and 2 | Galaxy S9, Android 10 | WebRTC on a test build of 0.2.7, the rest on builds from just before it, commits not recorded |
-| Heavy websites | Galaxy S9, Android 10 | Test builds of 0.2.7, commits not recorded |
-| Web page attempt 3 | Android 14 emulator | Test build from just before 0.2.7, commit not recorded |
-| Packet recordings | Android 14 emulator | Test build of 0.2.7, commit not recorded |
+| Leak test, wallet routes, speed | Galaxy S9, Android 10 | Test build of 0.2.7 |
+| Transactions | Galaxy S9, Android 10 | Test builds of 0.2.7 |
+| Web page attempts 1 and 2 | Galaxy S9, Android 10 | Test builds, see the notes there |
+| Heavy websites | Galaxy S9, Android 10 | Test builds of 0.2.7 |
+| Web page attempt 3 | Android 14 emulator | Test build, see the notes there |
+| Packet recordings | Android 14 emulator | Test build of 0.2.7 |
+| Google's scam-site check | Android 14 emulator | Test build, [`9d50778`](https://github.com/Sacura1/dawny/commit/9d50778) |
 | Stress test (attempt 4) | The code, on a computer | [`9a65ca5`](https://github.com/Sacura1/dawny/commit/9a65ca5) |
+
+The commit is shown where it was recorded.
 
 You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon. It comes as text or as JSON.
 
@@ -64,6 +67,7 @@ Both times, the test also made a request for a different wallet on the open rout
 - **One way out.** All of the wallet's requests go through a single class, `NetworkClient`. If the mixnet isn't connected, it holds the request or refuses it. [Tests](../app/src/test/java/app/dawny/wallet/FailClosedTest.kt) send 40,000 requests while the connection is cut and restored over and over, and check that none goes direct.
 - **No UDP for the app.** WebRTC in a web page ignores the browser's proxy and would show the site your real address. Dawny has Android refuse these connections for the whole app ([`udp_block.rs`](../nymcore/src/udp_block.rs)).
 - **No name lookups by the phone.** A page can ask the phone to look up another site's address, which your carrier would see. Dawny turns those lookups off ([`SystemLookups.kt`](../app/src/main/java/app/dawny/wallet/core/net/SystemLookups.kt)). They are only on during a test's direct request. Pages are paused during the tests.
+- **No scam-site check by Google.** Android's browser can warn about known scam sites. To do that, Google Play services checks suspicious pages with Google, outside the mixnet, and Google sees the phone's real address. Dawny turns this off, along with the browser's usage statistics. [How it was recorded](evidence/README.md#4-googles-scam-site-check).
 - **One wallet per route.** The Nym core refuses a request for any wallet other than the one the route belongs to.
 - **A record of everything.** The Privacy tab lists the wallet's requests and the sites each page contacts, with the route each one took.
 
@@ -90,7 +94,7 @@ The wider set of page attempts in 1 and 2, and test 3, ran on test builds from j
 
 ## Recorded from outside the app
 
-Dawny's own log can only show what Dawny knows about. So Android was set to copy every packet the app sent, by any means, and the copies were sorted by where they went. This ran on an Android 14 emulator.
+Dawny's own log can only show what Dawny knows about. So Android was set to copy every packet the app sent, by any means, and the copies were sorted by where they went. Recording every packet needs root access, so this part ran on an Android 14 emulator. The leak test, speed comparison and transactions ran on a real phone.
 
 | Recording | To Nym | Finding Nym | Anywhere else |
 |---|---|---|---|
@@ -100,7 +104,7 @@ Dawny's own log can only show what Dawny knows about. So Android was set to copy
 
 Everyday use was opening the app, balances, prices, a chart, a website, a question to the agent and a second wallet. The last recording shows the method works: the leak test makes a direct request on purpose, and the recorder caught it.
 
-These recordings hold what Dawny itself sent. They wouldn't show something another app, such as Google Play services, sent because of Dawny.
+These recordings hold what Dawny itself sent. They wouldn't show something another app, such as Google Play services, sent because of Dawny. Google's scam-site check was recorded separately, across every app ([results](evidence/README.md#4-googles-scam-site-check)).
 
 [How it was done, the full results and the script](evidence/README.md).
 
@@ -156,6 +160,7 @@ Sending a transaction isn't timed directly. Dawny never sends one outside the mi
 ## Limits
 
 - **What you ask is still visible to whoever answers.** The mixnet hides where a request comes from, not what is in it. A blockchain node still sees the wallet address you ask about, a site still sees what you do on it, and transactions are public on BNB Chain.
+- **Dawny doesn't warn about known scam sites.** Android's warning relies on the direct check with Google described above, so Dawny leaves it out. Check a site's address before connecting a wallet.
 - **Your network can see that you use Nym.** It sees a connection to an entry gateway, not what goes through it.
 - **Opening the app takes a few seconds longer.** Building a route took 7.5 to 8.9 seconds in these runs. On a slow connection it takes longer, because Nym sends a steady stream of cover traffic.
 - **Exits are run by volunteers and some fail.** Dawny checks that an exit passes traffic before using it, and moves to another if it stops. Requests wait in the meantime.

@@ -49,6 +49,8 @@ Most wallets check all your addresses from the same place at the same time, whic
 
 Pages in the built-in browser load through the mixnet. Two things that normally let a page go around it, WebRTC and the phone's own website lookups, are refused by Android for the whole app. Known trackers and analytics scripts are blocked, and every connection request, signature and transaction asks you first.
 
+Dawny doesn't show Android's red warning on known scam sites. To show it, Google Play services checks suspicious pages with Google outside the mixnet, and Google would see your real IP address. Dawny turns that check off to keep your browsing private, so make sure a site's address is right before you connect your wallet.
+
 ### An agent that doesn't see your addresses
 
 The agent is optional. Before a message leaves your phone, wallet addresses are replaced with placeholders like `ADDRESS_1`, and swapped back when the reply arrives. The agent can only draft a transfer; nothing moves until you approve it with your passcode or fingerprint. Its service keeps no logs and needs no account.
