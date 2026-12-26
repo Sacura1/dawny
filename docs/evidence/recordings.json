@@ -1,0 +1,119 @@
+{
+  "recorded": "2026-12-25",
+  "device": "Android 14 emulator",
+  "build": "Test build of 0.2.7, commit not recorded",
+  "leftOut": "Addresses of the network the recordings were made on, and of the Nym nodes contacted.",
+  "recordings": [
+    {
+      "name": "Everyday use",
+      "destinations": {
+        "Nym nodes": {
+          "connections": 6,
+          "packets": 24851,
+          "kilobytes": 32613.1,
+          "hosts": {
+            "port 9001": 6
+          }
+        },
+        "Nym's directory": {
+          "connections": 22,
+          "packets": 1719,
+          "kilobytes": 84.4,
+          "hosts": {
+            "validator.nymtech.net:443": 16,
+            "cdn1.media-platform.net:443": 3,
+            "nym-frontdoor.global.ssl.fastly.net:443": 3
+          }
+        },
+        "Name services, encrypted": {
+          "connections": 24,
+          "packets": 239,
+          "kilobytes": 25.2,
+          "hosts": {
+            "dns.quad9.net:853": 8,
+            "cloudflare-dns.com:443": 8,
+            "dns.quad9.net:443": 4,
+            "cloudflare-dns.com:853": 4
+          }
+        }
+      },
+      "outsideTheMixnet": 0
+    },
+    {
+      "name": "With Nym blocked",
+      "destinations": {
+        "Nym nodes": {
+          "connections": 5,
+          "packets": 396,
+          "kilobytes": 628.6,
+          "hosts": {
+            "port 9001": 5
+          }
+        },
+        "Nym's directory": {
+          "connections": 2,
+          "packets": 1214,
+          "kilobytes": 50.8,
+          "hosts": {
+            "validator.nymtech.net:443": 2
+          }
+        },
+        "Name services, encrypted": {
+          "connections": 12,
+          "packets": 76,
+          "kilobytes": 8.2,
+          "hosts": {
+            "TCP 1.1.1.1:853": 6,
+            "dns.quad9.net:443": 4,
+            "TCP 9.9.9.9:443": 2
+          }
+        }
+      },
+      "outsideTheMixnet": 0
+    },
+    {
+      "name": "A check on the recorder",
+      "destinations": {
+        "Nym nodes": {
+          "connections": 13,
+          "packets": 5636,
+          "kilobytes": 7694.2,
+          "hosts": {
+            "port 9001": 10,
+            "port 9000": 3
+          }
+        },
+        "Nym's directory": {
+          "connections": 8,
+          "packets": 1261,
+          "kilobytes": 59.9,
+          "hosts": {
+            "validator.nymtech.net:443": 8
+          }
+        },
+        "Name services, encrypted": {
+          "connections": 12,
+          "packets": 101,
+          "kilobytes": 8.8,
+          "hosts": {
+            "cloudflare-dns.com:443": 4,
+            "TCP 149.112.112.112:853": 2,
+            "TCP 9.9.9.9:853": 2,
+            "TCP 149.112.112.112:443": 2,
+            "TCP 1.1.1.1:443": 1,
+            "TCP 9.9.9.9:443": 1
+          }
+        },
+        "OTHER": {
+          "connections": 1,
+          "packets": 13,
+          "kilobytes": 1.2,
+          "hosts": {
+            "checkip.amazonaws.com:443": 1
+          }
+        }
+      },
+      "outsideTheMixnet": 1
+    }
+  ]
+}

@@ -14,13 +14,15 @@ ip6tables -I OUTPUT -m owner --uid-owner $APP_UID -j NFLOG --nflog-group 30
 tcpdump -i nflog:30 -w app.pcap
 ```
 
+The rule picks packets by Dawny's own user id. Something another app sends because of Dawny, such as Google Play services, wouldn't be in these three recordings.
+
 [`analyze_capture.py`](analyze_capture.py) then sorted them by destination, using Nym's public list of its nodes and the server name each connection asked for. Traffic that stays on the phone, between the browser and Dawny's own proxy, is left out.
 
 - **Nym nodes** carry everything the app does.
 - **Nym's directory** is where the app gets the list of nodes. The host names other than `validator.nymtech.net` are mirrors of it, set in Nym's own code.
 - **Name services** are used to find Nym's directory and nodes. The lookups are encrypted. The leak test's own direct request to `cloudflare-dns.com` is counted here too.
 
-The recordings themselves aren't published, because they contain the address of the network they were made on.
+The same counts are in [`recordings.json`](recordings.json). The recordings themselves aren't published, because they contain the address of the network they were made on.
 
 ## 1. Everyday use
 

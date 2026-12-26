@@ -16,6 +16,8 @@ Nym's public list of nodes says which addresses belong to the mixnet:
 A few nodes also answer on an address the list leaves out. Give such a node's host name as a
 further argument: it counts only if the list has that name, and the name leads to the address.
 
+Add --json for the same counts as JSON.
+
 Prints host names and counts, never the phone's address.
 """
 import collections
@@ -105,7 +107,7 @@ def addresses(name):
             yield from (a["data"] for a in json.load(answer).get("Answer", []) if a["type"] in (1, 28))
 
 
-def main(recording, nodes, names):
+def main(recording, nodes, names, as_json=False):
     mixnet, listed = set(), set()
     for node in json.load(open(nodes, encoding="utf8"))["data"]:
         host = node["description"]["host_information"]
@@ -151,17 +153,27 @@ def main(recording, nodes, names):
         # A node's address says nothing about the phone, but its name isn't useful either.
         total[3][(name or f"{protocol} {dst}") + f":{dport}" if kind != "Nym nodes" else f"port {dport}"] += 1
 
+    others = totals["OTHER"][0] if "OTHER" in totals else 0
+    clear = totals["Name lookups in the clear"][0] if "Name lookups in the clear" in totals else 0
+    if as_json:
+        print(json.dumps({
+            "destinations": {
+                kind: {"connections": count, "packets": sent, "kilobytes": round(size / 1024, 1), "hosts": dict(where.most_common())}
+                for kind, (count, sent, size, where) in sorted(totals.items(), key=lambda item: -item[1][2])
+            },
+            "outsideTheMixnet": others + clear,
+        }, indent=2))
+        return
     print(f"{'Destination':<28}{'connections':>12}{'packets':>10}{'KB sent':>10}")
     for kind, (count, sent, size, where) in sorted(totals.items(), key=lambda item: -item[1][2]):
         print(f"{kind:<28}{count:>12}{sent:>10}{size / 1024:>10.1f}")
         for host, n in where.most_common(12):
             print(f"    {host} x{n}")
-    others = totals["OTHER"][0] if "OTHER" in totals else 0
-    clear = totals["Name lookups in the clear"][0] if "Name lookups in the clear" in totals else 0
     print("\nOutside the mixnet and not part of reaching it:", others + clear)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 3:
+    given = [a for a in sys.argv[1:] if a != "--json"]
+    if len(given) < 2:
         sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2], sys.argv[3:])
+    main(given[0], given[1], given[2:], as_json="--json" in sys.argv)

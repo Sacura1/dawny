@@ -2,6 +2,16 @@
 
 What Dawny sends, which way it goes, and how to check it yourself. The measurements are from a Samsung Galaxy S9 (Android 10) on Wi-Fi, running version 0.2.7 on 25 December 2026, unless a section says otherwise.
 
+| Result | Device | Build |
+|---|---|---|
+| Leak test, wallet routes, speed | Galaxy S9, Android 10 | Test build of 0.2.7, commit not recorded |
+| Transactions | Galaxy S9, Android 10 | Test builds of 0.2.7, commits not recorded |
+| Web page attempts 1 and 2 | Galaxy S9, Android 10 | WebRTC on a test build of 0.2.7, the rest on builds from just before it, commits not recorded |
+| Heavy websites | Galaxy S9, Android 10 | Test builds of 0.2.7, commits not recorded |
+| Web page attempt 3 | Android 14 emulator | Test build from just before 0.2.7, commit not recorded |
+| Packet recordings | Android 14 emulator | Test build of 0.2.7, commit not recorded |
+| Stress test (attempt 4) | The code, on a computer | [`9a65ca5`](https://github.com/Sacura1/dawny/commit/9a65ca5) |
+
 You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon. It comes as text or as JSON.
 
 ## Every kind of request
@@ -71,7 +81,7 @@ The leak test checks these on your phone. All 9 checks passed on both wallets.
 | 6 | Blocking every Nym node while the rest of the internet works | Nothing sent anywhere else |
 
 - **1 and 2** ran on the phone. The page also tried WebRTC over TCP, WebTransport, WebSocket, preloading, images, `fetch` and video, aimed at a computer on the same Wi-Fi. The phone could reach that computer directly, but none of the page's attempts did. With the protection switched off in a test build, the same page does find the address, so the test would catch a leak.
-- **3** ran on an Android 14 emulator, where all network traffic can be recorded.
+- **3** ran on an Android 14 emulator, where all network traffic can be recorded. Without the block, the lookup was seen on the network.
 - **4** is a stress test of the code, not of a phone. The route, the wallet and the connection are read together, once per request, so a connection that drops halfway can't change where a request goes.
 - **5** is refused twice: by the app, and by the Nym core behind it.
 - **6** is the second recording below.
@@ -89,6 +99,8 @@ Dawny's own log can only show what Dawny knows about. So Android was set to copy
 | Leak test, as a check on the recorder | 5,636 packets | 1,362 packets | 1 connection, the test's own |
 
 Everyday use was opening the app, balances, prices, a chart, a website, a question to the agent and a second wallet. The last recording shows the method works: the leak test makes a direct request on purpose, and the recorder caught it.
+
+These recordings hold what Dawny itself sent. They wouldn't show something another app, such as Google Play services, sent because of Dawny.
 
 [How it was done, the full results and the script](evidence/README.md).
 
