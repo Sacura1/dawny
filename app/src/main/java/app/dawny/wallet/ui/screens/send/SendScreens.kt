@@ -454,7 +454,7 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
         onBack = onBack,
         title = "Review",
         bottomBar = {
-            DawnyButton("Confirm and send", onClick = onConfirm)
+            DawnyButton(if (draft.revoke != null) "Confirm and revoke" else "Confirm and send", onClick = onConfirm)
             VSpace(8.dp)
             DawnyButton("Cancel", onClick = onBack, kind = ButtonKind.Ghost)
         },
@@ -464,15 +464,15 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 TokenLogo(draft.token, size = 56.dp)
                 VSpace(14.dp)
-                Text("You're sending", style = Dawny.type.label, color = c.textSecondary)
+                Text(if (draft.revoke != null) "You're revoking" else "You're sending", style = Dawny.type.label, color = c.textSecondary)
                 VSpace(6.dp)
                 Text(
-                    "${Units.amount(amountDec)} ${draft.token.symbol}",
+                    if (draft.revoke != null) "${draft.token.symbol} approval" else "${Units.amount(amountDec)} ${draft.token.symbol}",
                     style = Dawny.type.headline,
                     color = c.textPrimary,
                     textAlign = TextAlign.Center,
                 )
-                tokenPrice?.let {
+                tokenPrice?.takeIf { draft.revoke == null }?.let {
                     VSpace(4.dp)
                     Text("≈ ${Units.usd(amountDec.multiply(it.usd))}", style = Dawny.type.body, color = c.textSecondary)
                 }
@@ -481,7 +481,11 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
             DawnyCard(padding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
                 DetailRow("From", draft.wallet.name)
                 Hairline()
-                DetailRow("To", EthAddress.short(draft.recipient, 10, 8), mono = true)
+                draft.revoke?.site?.let {
+                    DetailRow("Site", it)
+                    Hairline()
+                }
+                DetailRow(if (draft.revoke != null) "Contract" else "To", EthAddress.short(draft.recipient, 10, 8), mono = true)
                 Hairline()
                 DetailRow("Network", network.displayName)
                 Hairline()
@@ -507,7 +511,8 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
             )
             VSpace(10.dp)
             Text(
-                "Transactions can't be reversed. Make sure the address is correct.",
+                if (draft.revoke != null) "This contract won't be able to spend your ${draft.token.symbol} unless you approve it again."
+                else "Transactions can't be reversed. Make sure the address is correct.",
                 style = Dawny.type.caption,
                 color = c.textTertiary,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -591,8 +596,8 @@ fun TxStatusScreen(
                             is SendPhase.Signing -> "Signing"
                             is SendPhase.Broadcasting -> "Broadcasting"
                             is SendPhase.Pending -> if (current.answered) "Confirming" else "Still checking"
-                            is SendPhase.Confirmed -> "Sent"
-                            is SendPhase.Failed -> "Transfer failed"
+                            is SendPhase.Confirmed -> if (draft.revoke != null) "Revoked" else "Sent"
+                            is SendPhase.Failed -> if (draft.revoke != null) "Not revoked" else "Transfer failed"
                         },
                         style = Dawny.type.headline,
                         color = c.textPrimary,
@@ -600,12 +605,14 @@ fun TxStatusScreen(
                     VSpace(10.dp)
                     Text(
                         when (current) {
-                            is SendPhase.Confirmed -> "$amountText is on its way to ${EthAddress.short(draft.recipient)}."
+                            is SendPhase.Confirmed ->
+                                if (draft.revoke != null) "${EthAddress.short(draft.recipient)} can no longer spend your ${draft.token.symbol}."
+                                else "$amountText is on its way to ${EthAddress.short(draft.recipient)}."
                             is SendPhase.Failed -> current.message
                             is SendPhase.Pending ->
                                 if (current.answered) "Waiting for ${draft.network.displayName} to include your transaction. This usually takes a few seconds."
                                 else "The connection dropped before ${draft.network.displayName} answered, so your transaction may have gone through. Dawny keeps checking. Don't send it again until this settles."
-                            else -> "Sending $amountText to ${EthAddress.short(draft.recipient)}"
+                            else -> if (draft.revoke != null) "Revoking the ${draft.token.symbol} approval" else "Sending $amountText to ${EthAddress.short(draft.recipient)}"
                         },
                         style = Dawny.type.body,
                         color = if (current is SendPhase.Failed) c.error else c.textSecondary,

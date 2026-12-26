@@ -1,5 +1,6 @@
 package app.dawny.wallet.core.chain
 
+import app.dawny.wallet.core.crypto.EthAddress
 import app.dawny.wallet.core.crypto.Hex
 import java.math.BigInteger
 
@@ -7,6 +8,9 @@ import java.math.BigInteger
 object Abi {
     const val BALANCE_OF = "70a08231"
     const val TRANSFER = "a9059cbb"
+    const val ALLOWANCE = "dd62ed3e"
+    const val APPROVE = "095ea7b3"
+    const val INCREASE_ALLOWANCE = "39509351"
     const val DECIMALS = "313ce567"
     const val SYMBOL = "95d89b41"
     const val NAME = "06fdde03"
@@ -18,6 +22,26 @@ object Abi {
     fun balanceOf(owner: String) = "0x$BALANCE_OF${address(owner)}"
 
     fun transfer(to: String, amount: BigInteger) = "0x$TRANSFER${address(to)}${word(amount)}"
+
+    fun allowance(owner: String, spender: String) = "0x$ALLOWANCE${address(owner)}${address(spender)}"
+
+    fun approve(spender: String, amount: BigInteger) = "0x$APPROVE${address(spender)}${word(amount)}"
+
+    /** The spender in a call that lets a contract spend tokens; null for any other call, or an amount of zero. */
+    fun approvedSpender(data: ByteArray): String? {
+        if (data.size < 68) return null
+        val hex = Hex.encode(data)
+        if (hex.take(8) != APPROVE && hex.take(8) != INCREASE_ALLOWANCE) return null
+        if (BigInteger(hex.substring(72, 136), 16).signum() == 0) return null
+        return EthAddress.toChecksum("0x" + hex.substring(32, 72))
+    }
+
+    /** More than any token's supply. Sites don't all use the same huge number for "no limit". */
+    fun isUnlimited(amount: BigInteger): Boolean = amount.bitLength() >= 160
+
+    /** A number a contract returned, or null if it didn't return one. */
+    fun decodeWord(hex: String): BigInteger? =
+        hex.removePrefix("0x").takeIf { it.length >= 64 }?.let { runCatching { BigInteger(it.take(64), 16) }.getOrNull() }
 
     fun decodeUint(hex: String): BigInteger {
         val body = hex.removePrefix("0x")

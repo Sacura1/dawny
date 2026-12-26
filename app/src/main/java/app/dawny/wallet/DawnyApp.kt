@@ -27,6 +27,7 @@ import app.dawny.wallet.core.chain.JsonRpcClient
 import app.dawny.wallet.core.net.NetworkClient
 import app.dawny.wallet.core.net.TrafficLedger
 import app.dawny.wallet.data.ActivityRepository
+import app.dawny.wallet.data.ApprovalRepository
 import app.dawny.wallet.data.LogoRepository
 import app.dawny.wallet.data.PortfolioRepository
 import app.dawny.wallet.data.PriceService
@@ -86,6 +87,7 @@ class AppContainer(context: Context) {
     val speedTest = SpeedTest(net)
     val rpc = JsonRpcClient(net)
     val tokens = TokenRepository(File(dir, "tokens.json"), rpc)
+    val approvals = ApprovalRepository(File(dir, "approvals.json"), rpc)
     val prices = PriceService(net)
     val logos = LogoRepository(File(context.cacheDir, "logos"), net)
     val activity = ActivityRepository(File(dir, "activity.json"), File(dir, "balances.json"), rpc, scope)

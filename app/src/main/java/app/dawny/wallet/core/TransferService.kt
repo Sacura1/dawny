@@ -13,6 +13,7 @@ import app.dawny.wallet.core.net.friendlyNetworkMessage
 import app.dawny.wallet.data.ActivityRepository
 import app.dawny.wallet.data.PortfolioRepository
 import app.dawny.wallet.data.Token
+import app.dawny.wallet.data.TokenApproval
 import app.dawny.wallet.data.TxRecord
 import app.dawny.wallet.data.TxStatus
 import app.dawny.wallet.data.WalletAccount
@@ -37,7 +38,18 @@ data class TransferDraft(
     val viaAgent: Boolean = false,
     /** The agent's transfer card this came from, if any. */
     val agentDraftId: String? = null,
-)
+    /** Set when this takes back an approval instead of sending: [recipient] can no longer spend [token]. */
+    val revoke: TokenApproval? = null,
+) {
+    companion object {
+        fun revoking(wallet: WalletAccount, network: ChainNetwork, approval: TokenApproval) =
+            TransferDraft(wallet, network, approval.asToken(), approval.spender, BigInteger.ZERO, revoke = approval)
+    }
+}
+
+/** The call a token's contract gets. */
+private fun TransferDraft.tokenCall(): String =
+    if (revoke != null) Abi.approve(recipient, BigInteger.ZERO) else Abi.transfer(recipient, amount)
 
 data class TransferQuote(
     val draft: TransferDraft,
@@ -51,7 +63,7 @@ data class TransferQuote(
     val txValue: BigInteger get() = if (draft.token.isNative) draft.amount else BigInteger.ZERO
     val txData: ByteArray
         get() = if (draft.token.isNative) ByteArray(0)
-        else Hex.decode(Abi.transfer(draft.recipient, draft.amount).removePrefix("0x"))
+        else Hex.decode(draft.tokenCall().removePrefix("0x"))
 }
 
 sealed interface SendPhase {
@@ -101,9 +113,11 @@ class TransferService(
                     .getOrDefault(BigInteger.valueOf(21_000))
                     .max(BigInteger.valueOf(21_000))
             } else {
-                val tokenBalance = Abi.decodeUint(rpc.ethCall(network, draft.token.address!!, Abi.balanceOf(from)))
-                if (draft.amount > tokenBalance) throw WalletException("Not enough ${draft.token.symbol} in this wallet")
-                val estimate = rpc.estimateGas(network, from, draft.token.address, BigInteger.ZERO, Abi.transfer(draft.recipient, draft.amount))
+                if (draft.revoke == null) {
+                    val tokenBalance = Abi.decodeUint(rpc.ethCall(network, draft.token.address!!, Abi.balanceOf(from)))
+                    if (draft.amount > tokenBalance) throw WalletException("Not enough ${draft.token.symbol} in this wallet")
+                }
+                val estimate = rpc.estimateGas(network, from, draft.token.address!!, BigInteger.ZERO, draft.tokenCall())
                 estimate.multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN)
             }
 
@@ -163,7 +177,7 @@ class TransferService(
                         hash = hash,
                         chainId = draft.network.chainId,
                         from = draft.wallet.address,
-                        to = draft.recipient,
+                        to = if (draft.revoke != null) quote.txTo else draft.recipient,
                         tokenKey = draft.token.key,
                         symbol = draft.token.symbol,
                         decimals = draft.token.decimals,
@@ -173,6 +187,9 @@ class TransferService(
                         status = TxStatus.PENDING,
                         createdAt = System.currentTimeMillis(),
                         viaAgent = draft.viaAgent,
+                        label = draft.revoke?.let { "Revoke ${draft.token.symbol} approval" },
+                        origin = draft.revoke?.origin,
+                        revokes = draft.revoke?.spender,
                     ),
                 )
                 _phase.value = SendPhase.Pending(quote, hash, broadcast.confirmed)
@@ -211,7 +228,7 @@ class TransferService(
             "insufficient funds" in text -> "Not enough balance to cover the amount and network fee"
             "nonce too low" in text -> "A previous transaction is still settling. Try again in a moment."
             "underpriced" in text -> "The network fee was too low. Try again."
-            "execution reverted" in text -> "The token contract rejected this transfer"
+            "execution reverted" in text -> "The token contract rejected this transaction"
             else -> raw?.take(140) ?: "The network rejected the transaction"
         }
     }

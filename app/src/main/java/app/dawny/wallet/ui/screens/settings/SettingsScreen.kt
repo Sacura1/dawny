@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -75,6 +76,7 @@ fun SettingsScreen(
     onWallets: () -> Unit,
     onRevealSecret: () -> Unit,
     onChangePin: () -> Unit,
+    onApprovals: () -> Unit,
 ) {
     val wallet = activeWallet(container) ?: return
     val network = activeNetwork(container)
@@ -163,6 +165,13 @@ fun SettingsScreen(
             }
             VSpace(28.dp)
             SettingsSection("Security") {
+                SettingsRow(
+                    icon = Icons.Rounded.Verified,
+                    title = "Token approvals",
+                    subtitle = "See and revoke what sites can spend",
+                    onClick = onApprovals,
+                ) { Chevron() }
+                Hairline(Modifier.padding(start = 66.dp))
                 SettingsRow(
                     icon = Icons.Rounded.Fingerprint,
                     title = "Fingerprint unlock",

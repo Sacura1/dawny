@@ -185,7 +185,8 @@ fun TxRow(record: TxRecord, owner: String, compact: Boolean, onClick: () -> Unit
                 color = if (record.status == TxStatus.FAILED) c.error else c.textSecondary,
             )
         }
-        Text(
+        // An approval or its removal moves nothing.
+        if (record.label == null || record.amount.signum() != 0) Text(
             (if (incoming) "+" else "-") + "${Units.amount(record.amount, record.decimals)} ${record.symbol}",
             style = Dawny.type.label,
             color = when {
@@ -242,8 +243,10 @@ fun TxDetailScreen(container: AppContainer, hash: String, onBack: () -> Unit, on
             VSpace(12.dp)
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    (if (incoming) "+" else "-") + "${Units.amount(record.amount, record.decimals)} ${record.symbol}",
+                    record.label?.takeIf { record.amount.signum() == 0 }
+                        ?: ((if (incoming) "+" else "-") + "${Units.amount(record.amount, record.decimals)} ${record.symbol}"),
                     style = Dawny.type.headline,
+                    textAlign = TextAlign.Center,
                     color = if (incoming) c.success else c.textPrimary,
                 )
                 VSpace(8.dp)

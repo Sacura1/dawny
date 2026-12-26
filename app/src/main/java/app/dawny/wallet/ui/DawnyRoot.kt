@@ -98,6 +98,7 @@ private object Routes {
     const val REVEAL = "reveal"
     const val SETTINGS = "settings"
     const val TRAFFIC_LOG = "traffic_log"
+    const val APPROVALS = "approvals"
     const val CHANGE_PIN_CONFIRM = "change_pin_confirm"
     const val CHANGE_PIN = "change_pin"
     const val NEW_PHRASE = "new_phrase"
@@ -371,16 +372,17 @@ private fun DawnyNavHost(container: AppContainer) {
             )
         }
         composable(Routes.CONFIRM_SEND) {
+            val revoking = container.transfers.quote?.draft?.revoke != null
             ConfirmPinScreen(
                 container = container,
-                title = "Approve transfer",
+                title = if (revoking) "Revoke approval" else "Approve transfer",
                 subtitle = "Enter your passcode to sign and send.",
                 onBack = { nav.popBackStack() },
                 onConfirmed = {
                     val quote = container.transfers.quote
                     if (quote != null) {
                         container.transfers.send(quote)
-                        nav.navigate(Routes.TX_STATUS) { popUpTo(Routes.MAIN) }
+                        nav.navigate(Routes.TX_STATUS) { popUpTo(if (revoking) Routes.APPROVALS else Routes.MAIN) }
                     } else {
                         nav.popBackStack(Routes.MAIN, inclusive = false)
                     }
@@ -393,13 +395,14 @@ private fun DawnyNavHost(container: AppContainer) {
         ) {
             TxStatusScreen(
                 container = container,
+                // Revoking an approval starts from the approvals list, so it ends there too.
                 onDone = {
                     container.transfers.clear()
-                    nav.popBackStack(Routes.MAIN, inclusive = false)
+                    if (!nav.popBackStack(Routes.APPROVALS, inclusive = false)) nav.popBackStack(Routes.MAIN, inclusive = false)
                 },
                 onTryAgain = {
                     container.transfers.clear()
-                    nav.navigate(Routes.SEND) { popUpTo(Routes.MAIN) }
+                    if (!nav.popBackStack(Routes.APPROVALS, inclusive = false)) nav.navigate(Routes.SEND) { popUpTo(Routes.MAIN) }
                 },
                 onDetails = { hash ->
                     container.transfers.clear()
@@ -509,6 +512,16 @@ private fun DawnyNavHost(container: AppContainer) {
                 onWallets = { nav.navigate(Routes.WALLETS) },
                 onRevealSecret = { nav.navigate(Routes.CONFIRM_REVEAL) },
                 onChangePin = { nav.navigate(Routes.CHANGE_PIN_CONFIRM) },
+                onApprovals = { nav.navigate(Routes.APPROVALS) },
+            )
+        }
+        composable(Routes.APPROVALS) {
+            val wallet = activeWallet(container) ?: return@composable
+            app.dawny.wallet.ui.screens.settings.ApprovalsScreen(
+                container = container,
+                wallet = wallet,
+                onBack = { nav.popBackStack() },
+                onReview = { nav.navigate(Routes.REVIEW) },
             )
         }
         composable(Routes.CHANGE_PIN_CONFIRM) {

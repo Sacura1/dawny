@@ -60,6 +60,8 @@ data class TxRecord(
     val label: String? = null,
     /** The site that asked for it, for dApp transactions. */
     val origin: String? = null,
+    /** The contract whose approval this transaction takes back, if that's what it does. */
+    val revokes: String? = null,
 ) {
     val detected: Boolean get() = kind == TxKind.DETECTED
 

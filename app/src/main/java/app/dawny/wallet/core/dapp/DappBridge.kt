@@ -3,6 +3,7 @@ package app.dawny.wallet.core.dapp
 import app.dawny.wallet.core.net.forWallet
 import app.dawny.wallet.AppContainer
 import app.dawny.wallet.core.WalletException
+import app.dawny.wallet.core.chain.Abi
 import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.chain.LegacyTransaction
 import app.dawny.wallet.core.chain.RpcException
@@ -12,6 +13,7 @@ import app.dawny.wallet.core.chain.toQuantity
 import app.dawny.wallet.core.crypto.EthAddress
 import app.dawny.wallet.core.crypto.Hex
 import app.dawny.wallet.data.Token
+import app.dawny.wallet.data.TokenApproval
 import app.dawny.wallet.data.TxRecord
 import app.dawny.wallet.data.TxStatus
 import app.dawny.wallet.data.WalletAccount
@@ -329,6 +331,13 @@ class DappBridge(private val container: AppContainer) {
         val signed = withKey(wallet) { key ->
             TransactionSigner.sign(LegacyTransaction(tx.nonce, tx.gasPrice, tx.gasLimit, to, value, data, network.chainId), key)
         }
+        // Saved before sending: if the answer gets lost, the approval may still go through.
+        Abi.approvedSpender(data)?.let { spender ->
+            val token = container.tokens.tokensFor(network).firstOrNull { it.address.equals(to, ignoreCase = true) }
+            container.approvals.add(
+                TokenApproval(network.chainId, wallet.address, to, spender, origin, System.currentTimeMillis(), token?.symbol, token?.decimals),
+            )
+        }
         val hash = try {
             container.rpc.sendTransaction(network, signed).hash
         } catch (e: RpcException) {
@@ -381,11 +390,11 @@ class DappBridge(private val container: AppContainer) {
             if (data.size >= 4 + 32 * (i + 1)) BigInteger(1, data.copyOfRange(4 + 32 * i, 4 + 32 * (i + 1))) else null
         fun addressAt(i: Int): String? = word(i)?.let { "0x" + it.toString(16).padStart(40, '0') }
         fun amountAt(i: Int): String? = word(i)?.let { amount ->
-            if (amount >= UNLIMITED) "unlimited" else if (token != null) "${Units.amount(amount, token.decimals)} $symbol" else amount.toString()
+            if (Abi.isUnlimited(amount)) "unlimited" else if (token != null) "${Units.amount(amount, token.decimals)} $symbol" else amount.toString()
         }
         return when (selector) {
             "095ea7b3" -> {
-                val unlimited = word(1)?.let { it >= UNLIMITED } == true
+                val unlimited = word(1)?.let(Abi::isUnlimited) == true
                 CallSummary(
                     "Allow spending of $symbol",
                     "Spender ${addressAt(0)?.let { EthAddress.short(it) }}  ·  ${amountAt(1)}",
@@ -428,8 +437,6 @@ class DappBridge(private val container: AppContainer) {
     }
 
     private companion object {
-        val UNLIMITED: BigInteger = BigInteger.ONE.shiftLeft(255)
-
         val READ_METHODS = setOf(
             "eth_blockNumber", "eth_call", "eth_estimateGas", "eth_gasPrice", "eth_getBalance",
             "eth_getBlockByNumber", "eth_getBlockByHash", "eth_getCode", "eth_getLogs", "eth_getStorageAt",
