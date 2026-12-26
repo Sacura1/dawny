@@ -35,6 +35,16 @@
                 tools:node="remove" />
         </provider>
 
+        <!-- Android's browser has Google Play services check pages that look like known scams
+             with Google, and sends Google usage statistics. Neither goes through the mixnet, so
+             Google would see the phone's address. -->
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
