@@ -122,6 +122,7 @@ import app.dawny.wallet.core.net.MixnetState
 import app.dawny.wallet.core.net.NymNative
 import app.dawny.wallet.core.net.Purpose
 import app.dawny.wallet.core.net.Route
+import app.dawny.wallet.core.net.safeToBrowse
 import app.dawny.wallet.data.WalletAccount
 import app.dawny.wallet.ui.components.ButtonKind
 import app.dawny.wallet.ui.components.DawnyButton
@@ -247,7 +248,12 @@ fun BrowserScreen(
     // An open page rides out a mixnet reconnect instead of being torn down and reloaded,
     // which would throw away whatever the site was doing (a wallet connect, say).
     val reconnecting = blocked && armed && webView != null
-    val showPage = page != null && (!blocked || reconnecting)
+    // Null until checked. No WebView is created before it's true.
+    var safe by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) {
+        safe = withContext(Dispatchers.IO) { safeToBrowse(NymNative::udpBlocked, NymNative::blockUdp) }
+    }
+    val showPage = page != null && safe == true && (!blocked || reconnecting)
     val currentWallet by rememberUpdatedState(wallet)
     val currentNetwork by rememberUpdatedState(network)
     val replies = remember { ConcurrentHashMap<String, JavaScriptReplyProxy>() }
@@ -445,12 +451,17 @@ fun BrowserScreen(
         // Waiting for the mixnet counts as loading too: the line sweeps until the page starts arriving.
         LoadingLine(
             modifier = Modifier.zIndex(1f),
-            visible = page != null && (blocked || loading),
+            visible = page != null && safe != false && (blocked || loading),
             progress = if (blocked && !reconnecting) 0f else progress.coerceAtMost(0.9f),
         )
 
         Box(Modifier.weight(1f)) {
             when {
+                safe == false -> CenteredNote(
+                    icon = Icons.Rounded.Shield,
+                    title = "The browser is off",
+                    body = "The browser is off because Dawny couldn't protect your IP address on this phone.",
+                )
                 page == null -> StartPage(routed = routed, onOpen = { open(it) })
                 !showPage -> BlockedPanel(proxySupported)
                 else -> AndroidView(
