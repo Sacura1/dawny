@@ -144,7 +144,7 @@ class SpeedTest(private val net: NetworkClient, private val pace: suspend (Long)
             Flow(
                 "BNB price",
                 "https://api.coingecko.com/api/v3/simple/price?ids=binancecoin&vs_currencies=usd&include_24hr_change=true",
-                pauseMs = 6_000,
+                pauseMs = 15_000,
             ),
             Flow(
                 "Token logo",

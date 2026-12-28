@@ -6,12 +6,15 @@ Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The
 
 **[Get Dawny on Google Play](https://play.google.com/store/apps/details?id=app.dawny.wallet)** · [Website](https://dawnywallet.com) · [Demo video](https://youtu.be/c1GA3bepXz8) · [Routing report](docs/routing-report.md)
 
+Version 0.2.8 is in review on Google Play.
+
 ## What you can do with it
 
 - Hold BNB, BEP-20 tokens and opBNB, with balances, prices, charts and history in one place.
 - Send and receive with QR codes, clear fee estimates and a review step before anything is signed.
 - Keep several wallets, created fresh or restored from a recovery phrase.
 - Use BNB Chain apps in the built-in browser.
+- See which sites can spend your tokens, and revoke them.
 - Ask the Dawny agent about your portfolio, or have it draft a transfer for you to approve.
 
 ## How Dawny keeps you private
