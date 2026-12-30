@@ -1,6 +1,6 @@
 # Dawny
 
-A private, self-custody wallet for BNB Chain, for Android.
+A private, self-custody wallet for BNB Chain, for Android, with the Nym mixnet built in.
 
 Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The blockchain nodes, price services and websites it talks to never see your IP address, and they can't tell which wallets belong to the same person.
 
@@ -10,6 +10,7 @@ Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The
 
 - Hold BNB, BEP-20 tokens and opBNB, with balances, prices, charts and history in one place.
 - Send and receive with QR codes, clear fee estimates and a review step before anything is signed.
+- Send USDT on BNB Smart Chain without paying a network fee.
 - Keep several wallets, created fresh or restored from a recovery phrase.
 - Use BNB Chain apps in the built-in browser.
 - See which sites can spend your tokens, and revoke them.
@@ -75,6 +76,36 @@ and it shows how long a request takes through the mixnet compared with going dir
 
 The [routing report](docs/routing-report.md) has the results from a real phone.
 
+## How Dawny uses BNB Chain
+
+Dawny is made for BNB Chain only, so nothing is adapted from another network.
+
+- **BNB Smart Chain and opBNB.** Both work with the same wallet and address, with BSC Testnet for trying things out.
+- **BNB Chain's own nodes.** Dawny asks the nodes BNB Chain runs first, and moves to a backup if one doesn't answer. Balances, fees and transactions all reach them through the mixnet.
+- **BNB and BEP-20 tokens.** Common tokens are already listed, and you can add any other by its contract address.
+- **BNB Chain apps.** The browser connects sites to your wallet on BNB Smart Chain and opBNB. You can swap, stake, or move BNB to opBNB without leaving Dawny.
+- **Token approvals.** Dawny reads from the token's contract what each site can still spend, and revokes it with a transaction.
+- **Free USDT transfers.** On BNB Smart Chain, Dawny can pay the network fee, so a wallet holding only USDT can still send it.
+- **An agent with a public identity.** Dawny's agent is number 426268 in BNB Chain's agent registry (ERC-8004).
+
+Free transfers and the agent's identity check arrive on Google Play with the next version.
+
+### Free USDT transfers
+
+A transfer normally needs BNB for the fee, even when you only hold USDT. Dawny covers it through NodeReal's MegaFuel, up to 5 transfers a day for each wallet while the day's budget lasts. Otherwise you pay the usual fee, and the review screen shows which one it is before you approve.
+
+You still sign every transfer on your phone. It travels through the mixnet to Dawny's service, which passes it to NodeReal, so neither sees your IP address. They do see the transfer itself, which becomes public on the blockchain moments later. The blockchain also shows that the fee was sponsored. Each wallet uses its own anonymous ID, so free transfers don't link your wallets together. You can turn them off in Settings.
+
+### An agent you can check
+
+The agent's record on BNB Chain includes the address of the service that answers it. Before it sends a message, Dawny reads that record through the mixnet and compares it with the service it's about to contact:
+
+- **They match:** the chat shows "Verified on BNB Chain". Tap it to see the record.
+- **They don't match:** the message isn't sent.
+- **The record can't be read:** you can still chat, without the label.
+
+If the service ever had to be replaced, changing the record would stop the app from messaging the old one, without waiting for an update.
+
 ### Real transactions, sent through the mixnet
 
 | What | Network | Transaction | Left the Nym network in |
@@ -84,7 +115,17 @@ The [routing report](docs/routing-report.md) has the results from a real phone.
 | Send USDT | BNB Smart Chain | [`0x2c381fd9…4741cf66`](https://bscscan.com/tx/0x2c381fd9890f00e4d2d857cd859066c871dcb30f8ac84534c20f872c4741cf66) | Cambodia |
 | Move BNB to opBNB, on a website in Dawny's browser | BNB Smart Chain | [`0x4cf68b03…ad62531f`](https://bscscan.com/tx/0x4cf68b037e86b4626179a5f92d9ca6eac4e0df667784a614215bb0d6ad62531f) | France |
 
-All four were made from one phone on 25 December 2026. The [routing report](docs/routing-report.md#transactions-on-bnb-chain) has the exit each one used.
+These four were made from one phone on 25 December 2026. The [routing report](docs/routing-report.md#transactions-on-bnb-chain) has the exit each one used.
+
+More from the same phone on 30 December, all on BNB Smart Chain:
+
+| What | Transaction |
+|---|---|
+| Let a site spend USDT, up to a limit | [`0x3e0a6bd6…193d095e`](https://bscscan.com/tx/0x3e0a6bd6ecd49ed1d54dd4fb4a901a7486a7f36e312a7f438eacde9d193d095e) |
+| Revoke that approval | [`0xea95328a…77e6c8c1`](https://bscscan.com/tx/0xea95328af56e310a18e81be88124801bec9f18b387c5470a079fae7f77e6c8c1) |
+| Free USDT transfer | [`0x02f8ecf0…d0de609c`](https://bscscan.com/tx/0x02f8ecf0a0aeba9545976e0d8f1bfab6577321ef0635339194c9c527d0de609c) |
+| Free USDT transfer, from a wallet with no BNB | [`0x47573806…7797457f`](https://bscscan.com/tx/0x475738060f627c5dfa30ea2c517ee98993107b64dfb3f0c1afb997a37797457f) |
+| Register Dawny's agent | [`0x3fb0ae71…d0352440`](https://bscscan.com/tx/0x3fb0ae71965817b25ed2128dcb591bb94096df708330535fa2e8c530d0352440) |
 
 ## What stays on your phone
 
@@ -99,7 +140,7 @@ There are no accounts, no email sign-up, and no analytics, advertising or crash-
 |---|---|
 | `app/` | The Android app (Kotlin, Jetpack Compose) |
 | `nymcore/` | The Nym connection, written in Rust: the mixnet tunnel, encrypted web requests, website lookups and the local proxy the browser uses |
-| `backend/` | The agent service, a small Cloudflare Worker ([details](backend/README.md)) |
+| `backend/` | The service behind the agent and free transfers, a small Cloudflare Worker ([details](backend/README.md)) |
 | `site/` | The website, privacy policy and data deletion page |
 
 All of the app's network traffic goes through one place, `NetworkClient` in [`Network.kt`](app/src/main/java/app/dawny/wallet/core/net/Network.kt), which hands it to the Nym core. Per-wallet routes are in [`WalletRoute.kt`](app/src/main/java/app/dawny/wallet/core/net/WalletRoute.kt) and [`Mixnet.kt`](app/src/main/java/app/dawny/wallet/core/net/Mixnet.kt). The leak test is [`LeakTest.kt`](app/src/main/java/app/dawny/wallet/core/net/LeakTest.kt).
@@ -137,7 +178,7 @@ The APKs are in `app/build/outputs/apk/debug/`. To run the unit tests:
 ./gradlew :app:testDebugUnitTest
 ```
 
-### 3. Turn on the agent (optional)
+### 3. Turn on the agent and free transfers (optional)
 
 Deploy the service in `backend/` (see its [README](backend/README.md)), then add its address to `local.properties`:
 
@@ -145,7 +186,7 @@ Deploy the service in `backend/` (see its [README](backend/README.md)), then add
 dawny.agentUrl=https://your-worker.example.workers.dev
 ```
 
-Without it, the app works normally and the agent is turned off.
+Without it, the app works normally, with the agent and free transfers turned off. If you register your own agent on BNB Chain, add its number as `dawny.agentId`.
 
 ## License
 

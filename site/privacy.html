@@ -25,7 +25,7 @@
     <div class="wrap">
       <div class="kicker">Legal</div>
       <h1>Privacy policy</h1>
-      <p class="updated">Last updated 25 December 2026</p>
+      <p class="updated">Last updated 30 December 2026</p>
 
       <div class="summary">
         <h2>The short version</h2>
@@ -67,6 +67,7 @@
         <thead><tr><th>Service</th><th>What it receives</th><th>Why</th></tr></thead>
         <tbody>
           <tr><td>BNB Chain RPC nodes (for example bnbchain.org)</td><td>Your public wallet addresses, balance and gas queries, and transactions you've signed</td><td>To read balances and broadcast transactions</td></tr>
+          <tr><td>Dawny's service and NodeReal, when a free transfer is available</td><td>The transfer: your wallet address, the recipient, the token and the amount</td><td>To pay the network fee for you (see <a href="#free-transfers">Free transfers</a>)</td></tr>
           <tr><td>CoinGecko</td><td>The tokens to price; no addresses</td><td>To show prices and charts</td></tr>
           <tr><td>Nym network</td><td>Encrypted packets; no single node can see both you and where your traffic goes</td><td>To hide your IP address</td></tr>
           <tr><td>Websites you open in the in-app browser</td><td>What any website receives when you visit it, minus your IP address</td><td>To show the page; known trackers are blocked</td></tr>
@@ -74,6 +75,16 @@
       </table>
       <p><b>The two tests.</b> The leak test and the speed comparison compare the mixnet with a direct connection, so they send a few direct requests for public data. The services they ask (Cloudflare, Amazon, BNB Chain nodes, CoinGecko and GitHub) can see your IP address in those requests, but no wallet address. The app explains this and asks you each time. From version 0.2.7, nothing else can be sent directly, apart from the connection to Nym itself.</p>
       <p><b>Blockchains are public.</b> Transactions you send are recorded permanently on the public blockchain, visible to anyone. Neither we nor anyone else can delete them.</p>
+
+      <h2 id="free-transfers">Free transfers</h2>
+      <p>From version 0.2.9, Dawny can pay the network fee when you send USDT on BNB Smart Chain. When you review such a transfer, the app asks our service whether it can be covered. Our service checks with NodeReal, the company that handles the payment. If it's covered and you approve it, the signed transfer goes the same way.</p>
+      <ul>
+        <li>Our service and NodeReal receive your wallet address, the recipient, the token and the amount. Once sent, these are public on the blockchain. Both are reached through the mixnet, so they don't receive your IP address.</li>
+        <li>Our service doesn't store transfers. It counts how many each wallet's anonymous random token made today to apply a daily limit, and deletes those counts after the day ends. Each wallet has its own token, so they aren't linked to each other.</li>
+        <li>NodeReal handles what it receives under its own privacy policy.</li>
+        <li>The blockchain shows that the fee was sponsored.</li>
+        <li>You can turn free transfers off in the app's Settings. Your transfers then don't go through our service or NodeReal.</li>
+      </ul>
 
       <h2 id="agent">The Dawny agent</h2>
       <p>The agent is optional. When you send it a message:</p>

@@ -6,6 +6,7 @@ What Dawny sends, which way it goes, and how to check it yourself. The measureme
 |---|---|---|
 | Leak test, wallet routes, speed, approval | Galaxy S9, Android 10 | Test build of 0.2.8, [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
 | Transactions | Galaxy S9, Android 10 | Test builds of 0.2.7 |
+| Free transfers, agent record | Galaxy S9, Android 10 | Test build made after 0.2.8 |
 | Web page attempts 1 and 2 | Galaxy S9, Android 10 | Test build of 0.2.8, [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
 | Heavy websites | Galaxy S9, Android 10 | Test builds of 0.2.7 |
 | Web page attempt 3 | Android 14 emulator | Test build, see the notes there |
@@ -27,7 +28,9 @@ You can make your own: open the **Privacy** tab, run the leak test and the speed
 | Prices | `api.coingecko.com` | Mixnet |
 | Price charts | `data-api.binance.vision`, `api.coingecko.com` | Mixnet |
 | Token logos | `raw.githubusercontent.com` | Mixnet |
-| Agent messages | Dawny's agent service on Cloudflare | Mixnet |
+| Agent messages | Dawny's service on Cloudflare | Mixnet |
+| Checking the agent's record on BNB Chain | The BNB Smart Chain nodes above | Mixnet |
+| Free USDT transfers | Dawny's service on Cloudflare, which passes them to NodeReal | Mixnet |
 | Websites in the browser | The site and whatever it loads | Mixnet |
 | Looking up website addresses | Public name services | Mixnet |
 | Connecting to Nym | Entry gateway, Nym's directory, encrypted name lookups | Direct |
@@ -139,6 +142,30 @@ For the first and third, the leak test passed on the same route a few minutes la
 
 Token approvals were tried on 30 December 2026: [allowing PancakeSwap's router to spend 0.01 USDT](https://bscscan.com/tx/0x3e0a6bd6ecd49ed1d54dd4fb4a901a7486a7f36e312a7f438eacde9d193d095e), then [revoking it](https://bscscan.com/tx/0xea95328af56e310a18e81be88124801bec9f18b387c5470a079fae7f77e6c8c1) from Dawny's list. Both were sent through the mixnet.
 
+### Free transfers
+
+Two USDT transfers on BNB Smart Chain, on 30 December 2026, with the fee paid by Dawny. The second came from a wallet that had never held BNB.
+
+| | From a wallet with BNB | From a wallet with no BNB |
+|---|---|---|
+| Transaction | [`0x02f8ecf0…d0de609c`](https://bscscan.com/tx/0x02f8ecf0a0aeba9545976e0d8f1bfab6577321ef0635339194c9c527d0de609c) | [`0x47573806…7797457f`](https://bscscan.com/tx/0x475738060f627c5dfa30ea2c517ee98993107b64dfb3f0c1afb997a37797457f) |
+| Block | 142432012 | 142432308 |
+| Time (UTC) | 20:30:32 | 20:32:45 |
+| Amount | 0.05 USDT | 0.02 USDT |
+| Fee paid by the wallet | 0 | 0 |
+| Confirmed after | 3.6 seconds | 3.5 seconds |
+
+With free transfers switched off in Settings, the app's log showed no request to Dawny's service, and the wallet with no BNB couldn't send.
+
+### The agent's record
+
+Dawny's agent was [registered](https://bscscan.com/tx/0x3fb0ae71965817b25ed2128dcb591bb94096df708330535fa2e8c530d0352440) from Dawny's own browser on 30 December 2026, as number 426268 in BNB Chain's agent registry (block 142436072).
+
+| Test | Result |
+|---|---|
+| The app uses the service named in the record | "Verified on BNB Chain" shown, message answered |
+| A test build pointed at a service the record doesn't name | Message not sent. The only request was the lookup on BNB Chain |
+
 The blockchain doesn't record the address a transaction was sent from, so an explorer shows that these happened, not how they got there. The log and the leak test show the route.
 
 ## Speed
@@ -162,6 +189,7 @@ Sending a transaction isn't timed directly. Dawny never sends one outside the mi
 ## Limits
 
 - **What you ask is still visible to whoever answers.** The mixnet hides where a request comes from, not what is in it. A blockchain node still sees the wallet address you ask about, a site still sees what you do on it, and transactions are public on BNB Chain.
+- **Free transfers pass through two more services.** Dawny's service and NodeReal see the transfer just before it becomes public, but not your IP address. The blockchain shows that the fee was sponsored. You can turn free transfers off.
 - **Dawny doesn't warn about known scam sites.** Android's warning relies on the direct check with Google described above, so Dawny leaves it out. Check a site's address before connecting a wallet.
 - **Your network can see that you use Nym.** It sees a connection to an entry gateway, not what goes through it.
 - **Opening the app takes a few seconds longer.** Building a route took 7.4 and 9.3 seconds in these runs. On a slow connection it takes longer, because Nym sends a steady stream of cover traffic.
