@@ -1,0 +1,486 @@
+{
+  "note": "Exported from the Privacy tab after each leak test, then joined. The phone's own address is replaced with \"removed\", times are changed to UTC, and the list of single requests is left out because it names the sites that were open. The commit and the two transaction hashes were added by hand.",
+  "app": "Dawny 0.2.8, test build",
+  "commit": "414e879",
+  "device": "samsung SM-G960U, Android 10",
+  "leakTests": [
+    {
+      "wallet": 1,
+      "ranAt": "2026-12-30 17:29:47 UTC",
+      "passed": true,
+      "summary": "9 of 9 checks passed",
+      "addressSeen": [
+        {
+          "service": "Cloudflare",
+          "direct": "removed",
+          "mixnet": "77.90.35.21"
+        },
+        {
+          "service": "Amazon",
+          "direct": "removed",
+          "mixnet": "77.90.35.21"
+        }
+      ],
+      "exitInDirectory": {
+        "id": "FfJShD4GiNbVLgVUGw6VoGqAMHwqwRB78b4qTdKtmGEC",
+        "name": "Aether-gw-au-05",
+        "country": "AU",
+        "registered": true,
+        "addresses": [
+          "77.90.35.21",
+          "2406:ef80:3:1dd3::1"
+        ]
+      },
+      "checks": [
+        {
+          "title": "Mixnet tunnel is up",
+          "result": "PASS",
+          "detail": "Exit gateway FfJShD…KtmGEC, connected in 9.3 s"
+        },
+        {
+          "title": "Your IP address is hidden",
+          "result": "PASS",
+          "detail": "Sites see 77.90.35.21 (AU) instead of your address. Cloudflare and Amazon were both asked."
+        },
+        {
+          "title": "DNS stays inside the tunnel",
+          "result": "PASS",
+          "detail": "Host names are looked up inside the mixnet tunnel. The phone refuses to look them up any other way."
+        },
+        {
+          "title": "The exit is a Nym node",
+          "result": "PASS",
+          "detail": "Nym's public directory lists it as a registered exit: Aether-gw-au-05, AU, at the address sites saw."
+        },
+        {
+          "title": "Every flow uses the mixnet",
+          "result": "PASS",
+          "detail": "RPC, broadcasts, prices, charts, logos and the agent: no direct request since the tunnel came up"
+        },
+        {
+          "title": "No fallback to direct",
+          "result": "PASS",
+          "detail": "A wallet request was tried as if the mixnet were down. Dawny refused it and sent nothing. No setting changes that."
+        },
+        {
+          "title": "Websites can't go around the mixnet",
+          "result": "PASS",
+          "detail": "Direct connections a page could use to find your address, such as WebRTC, are refused by Android."
+        },
+        {
+          "title": "Wallets can't be linked",
+          "result": "PASS",
+          "detail": "Each wallet has its own Nym identity and exit. A request for another wallet was refused on this route before anything was sent."
+        },
+        {
+          "title": "Latency cost",
+          "result": "PASS",
+          "detail": "5173 ms through the mixnet vs 863 ms direct"
+        }
+      ]
+    },
+    {
+      "wallet": 2,
+      "ranAt": "2026-12-30 17:45:37 UTC",
+      "passed": true,
+      "summary": "9 of 9 checks passed",
+      "addressSeen": [
+        {
+          "service": "Cloudflare",
+          "direct": "removed",
+          "mixnet": "185.254.197.120"
+        },
+        {
+          "service": "Amazon",
+          "direct": "removed",
+          "mixnet": "185.254.197.120"
+        }
+      ],
+      "exitInDirectory": {
+        "id": "7cfHShS4pSR8B8UQhGhaPBPTM2TuD94bn47u1YwXzpfv",
+        "name": "No Logs UA10 bhsysmx",
+        "country": "UA",
+        "registered": true,
+        "addresses": [
+          "185.254.197.120"
+        ]
+      },
+      "checks": [
+        {
+          "title": "Mixnet tunnel is up",
+          "result": "PASS",
+          "detail": "Exit gateway 7cfHSh…wXzpfv, connected in 7.4 s"
+        },
+        {
+          "title": "Your IP address is hidden",
+          "result": "PASS",
+          "detail": "Sites see 185.254.197.120 (UA) instead of your address. Cloudflare and Amazon were both asked."
+        },
+        {
+          "title": "DNS stays inside the tunnel",
+          "result": "PASS",
+          "detail": "Host names are looked up inside the mixnet tunnel. The phone refuses to look them up any other way."
+        },
+        {
+          "title": "The exit is a Nym node",
+          "result": "PASS",
+          "detail": "Nym's public directory lists it as a registered exit: No Logs UA10 bhsysmx, UA, at the address sites saw."
+        },
+        {
+          "title": "Every flow uses the mixnet",
+          "result": "PASS",
+          "detail": "RPC, broadcasts, prices, charts, logos and the agent: no direct request since the tunnel came up"
+        },
+        {
+          "title": "No fallback to direct",
+          "result": "PASS",
+          "detail": "A wallet request was tried as if the mixnet were down. Dawny refused it and sent nothing. No setting changes that."
+        },
+        {
+          "title": "Websites can't go around the mixnet",
+          "result": "PASS",
+          "detail": "Direct connections a page could use to find your address, such as WebRTC, are refused by Android."
+        },
+        {
+          "title": "Wallets can't be linked",
+          "result": "PASS",
+          "detail": "Each wallet has its own Nym identity and exit. A request for another wallet was refused on this route before anything was sent."
+        },
+        {
+          "title": "Latency cost",
+          "result": "PASS",
+          "detail": "6930 ms through the mixnet vs 681 ms direct"
+        }
+      ]
+    }
+  ],
+  "speed": {
+    "ranAt": "2026-12-30 17:39:41 UTC",
+    "warmUps": 2,
+    "attemptsEachWay": 20,
+    "flows": [
+      {
+        "label": "BSC fee",
+        "host": "bsc-dataseed.bnbchain.org",
+        "mixnet": {
+          "medianMs": 1190,
+          "p95Ms": 1715,
+          "firstMs": 5873,
+          "answeredMs": [
+            1224,
+            1029,
+            1257,
+            1715,
+            1209,
+            1328,
+            1218,
+            1124,
+            1182,
+            950,
+            1198,
+            1007,
+            1259,
+            1025,
+            1126,
+            1043,
+            1745,
+            960,
+            990,
+            1255
+          ],
+          "failures": []
+        },
+        "direct": {
+          "medianMs": 309,
+          "p95Ms": 323,
+          "firstMs": 3360,
+          "answeredMs": [
+            322,
+            309,
+            307,
+            305,
+            308,
+            313,
+            329,
+            323,
+            311,
+            312,
+            312,
+            308,
+            304,
+            300,
+            315,
+            309,
+            306,
+            310,
+            299,
+            300
+          ],
+          "failures": []
+        }
+      },
+      {
+        "label": "BSC token read",
+        "host": "bsc-dataseed.bnbchain.org",
+        "mixnet": {
+          "medianMs": 1067,
+          "p95Ms": 1367,
+          "firstMs": 1196,
+          "answeredMs": [
+            1092,
+            1146,
+            1109,
+            1073,
+            922,
+            995,
+            1289,
+            1195,
+            942,
+            1043,
+            1367,
+            2221,
+            958,
+            944,
+            985,
+            1195,
+            929,
+            1302,
+            1062,
+            1062
+          ],
+          "failures": []
+        },
+        "direct": {
+          "medianMs": 310,
+          "p95Ms": 321,
+          "firstMs": 315,
+          "answeredMs": [
+            307,
+            310,
+            304,
+            321,
+            311,
+            303,
+            295,
+            308,
+            317,
+            318,
+            317,
+            305,
+            321,
+            307,
+            303,
+            312,
+            302,
+            331,
+            310,
+            311
+          ],
+          "failures": []
+        }
+      },
+      {
+        "label": "opBNB fee",
+        "host": "opbnb-mainnet-rpc.bnbchain.org",
+        "mixnet": {
+          "medianMs": 1099,
+          "p95Ms": 1280,
+          "firstMs": 5629,
+          "answeredMs": [
+            1223,
+            1114,
+            1171,
+            1280,
+            1025,
+            1088,
+            932,
+            1111,
+            1135,
+            1242,
+            1486,
+            921,
+            1196,
+            1053,
+            997,
+            1003,
+            1169,
+            1006,
+            1009,
+            976
+          ],
+          "failures": []
+        },
+        "direct": {
+          "medianMs": 227,
+          "p95Ms": 241,
+          "firstMs": 3026,
+          "answeredMs": [
+            225,
+            220,
+            219,
+            227,
+            223,
+            231,
+            221,
+            224,
+            241,
+            234,
+            247,
+            224,
+            228,
+            225,
+            234,
+            229,
+            227,
+            229,
+            222,
+            228
+          ],
+          "failures": []
+        }
+      },
+      {
+        "label": "BNB price",
+        "host": "api.coingecko.com",
+        "mixnet": {
+          "medianMs": 1150,
+          "p95Ms": 2569,
+          "firstMs": 5361,
+          "answeredMs": [
+            1041,
+            1055,
+            842,
+            1146,
+            1236,
+            1046,
+            2413,
+            1771,
+            1154,
+            2401,
+            1203,
+            851,
+            920,
+            1238,
+            2569,
+            1226,
+            1115,
+            1002,
+            1060,
+            2770
+          ],
+          "failures": []
+        },
+        "direct": {
+          "medianMs": 183,
+          "p95Ms": 306,
+          "firstMs": 861,
+          "answeredMs": [
+            335,
+            178,
+            198,
+            181,
+            183,
+            165,
+            175,
+            306,
+            177,
+            187,
+            183,
+            294,
+            165,
+            175,
+            172,
+            295,
+            184,
+            194,
+            282,
+            186
+          ],
+          "failures": []
+        }
+      },
+      {
+        "label": "Token logo",
+        "host": "raw.githubusercontent.com",
+        "mixnet": {
+          "medianMs": 1467,
+          "p95Ms": 2939,
+          "firstMs": 7820,
+          "answeredMs": [
+            1614,
+            1982,
+            1765,
+            1534,
+            2929,
+            1422,
+            1614,
+            1366,
+            1397,
+            2772,
+            1116,
+            1370,
+            1251,
+            2939,
+            3209,
+            1208,
+            1513,
+            1309,
+            1038,
+            1064
+          ],
+          "failures": []
+        },
+        "direct": {
+          "medianMs": 187,
+          "p95Ms": 201,
+          "firstMs": 936,
+          "answeredMs": [
+            197,
+            201,
+            200,
+            186,
+            188,
+            340,
+            199,
+            180,
+            181,
+            185,
+            187,
+            180,
+            173,
+            181,
+            191,
+            188,
+            184,
+            187,
+            190,
+            184
+          ],
+          "failures": []
+        }
+      }
+    ]
+  },
+  "approval": [
+    {
+      "action": "Approve 0.01 USDT",
+      "hash": "0x3e0a6bd6ecd49ed1d54dd4fb4a901a7486a7f36e312a7f438eacde9d193d095e",
+      "route": "mixnet",
+      "host": "bsc-dataseed.bnbchain.org",
+      "ms": 6657,
+      "at": "2026-12-30 17:25:04 UTC"
+    },
+    {
+      "action": "Revoke USDT approval",
+      "hash": "0xea95328af56e310a18e81be88124801bec9f18b387c5470a079fae7f77e6c8c1",
+      "route": "mixnet",
+      "host": "bsc-dataseed.bnbchain.org",
+      "ms": 6202,
+      "at": "2026-12-30 17:27:51 UTC"
+    }
+  ],
+  "directRequests": {
+    "tests": 114,
+    "other": 0
+  }
+}

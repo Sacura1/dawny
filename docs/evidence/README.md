@@ -4,6 +4,8 @@ Dawny's log shows what Dawny knows it sent. These recordings show what Android s
 
 The first three were made on 25 December 2026 with a test build of 0.2.7 on an Android 14 emulator, where root access makes this possible.
 
+The leak test and speed results from a real phone, as the app exported them, are in [`leak-and-speed.json`](leak-and-speed.json).
+
 ## How
 
 The phone's firewall copied each packet the app sent to a recorder:

@@ -6,8 +6,6 @@ Every request Dawny makes travels through the [Nym mixnet](https://nym.com). The
 
 **[Get Dawny on Google Play](https://play.google.com/store/apps/details?id=app.dawny.wallet)** · [Website](https://dawnywallet.com) · [Demo video](https://youtu.be/c1GA3bepXz8) · [Routing report](docs/routing-report.md)
 
-Version 0.2.8 is in review on Google Play.
-
 ## What you can do with it
 
 - Hold BNB, BEP-20 tokens and opBNB, with balances, prices, charts and history in one place.
