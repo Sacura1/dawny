@@ -19,6 +19,8 @@ import app.dawny.wallet.data.TxStatus
 import app.dawny.wallet.data.WalletAccount
 import java.math.BigInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -57,6 +59,8 @@ data class TransferQuote(
     val gasPrice: BigInteger,
     val gasLimit: BigInteger,
     val nativeBalance: BigInteger,
+    /** Dawny pays the network fee, so [gasPrice] is zero. */
+    val sponsored: Boolean = false,
 ) {
     val fee: BigInteger get() = gasPrice.multiply(gasLimit)
     val txTo: String get() = draft.token.address ?: draft.recipient
@@ -83,7 +87,12 @@ class TransferService(
     private val activity: ActivityRepository,
     private val portfolio: PortfolioRepository,
     private val scope: CoroutineScope,
+    private val gas: SponsoredGas,
+    private val freeTransfers: suspend () -> Boolean,
 ) {
+    /** When the sponsor last turned a signed transfer down; the next tries pay the normal fee. */
+    @Volatile private var refusedAt: Long? = null
+
     /** The draft being reviewed; set by the send screen or the agent. */
     var draft: TransferDraft? = null
     var quote: TransferQuote? = null
@@ -104,24 +113,23 @@ class TransferService(
         val network = draft.network
         val from = draft.wallet.address
         try {
-            val nativeBalance = rpc.getBalance(network, from)
-            val gasPrice = rpc.gasPrice(network)
-            val nonce = rpc.pendingNonce(network, from)
+            val facts = gather(draft)
+            val nativeBalance = facts.nativeBalance
+            val gasPrice = facts.gasPrice
+            val nonce = facts.nonce
+            val gasLimit = facts.gasLimit
 
-            val gasLimit = if (draft.token.isNative) {
-                runCatching { rpc.estimateGas(network, from, draft.recipient, draft.amount, null) }
-                    .getOrDefault(BigInteger.valueOf(21_000))
-                    .max(BigInteger.valueOf(21_000))
+            val covered = if (mayBeCovered(draft)) {
+                val onlyOption = gasPrice.multiply(gasLimit) > nativeBalance
+                gas.offer(network, from, draft.token, draft.tokenCall(), gasLimit, onlyOption)
             } else {
-                if (draft.revoke == null) {
-                    val tokenBalance = Abi.decodeUint(rpc.ethCall(network, draft.token.address!!, Abi.balanceOf(from)))
-                    if (draft.amount > tokenBalance) throw WalletException("Not enough ${draft.token.symbol} in this wallet")
-                }
-                val estimate = rpc.estimateGas(network, from, draft.token.address!!, BigInteger.ZERO, draft.tokenCall())
-                estimate.multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN)
+                null
             }
-
-            val q = TransferQuote(draft, nonce, gasPrice, gasLimit, nativeBalance)
+            val q = if (covered != null) {
+                TransferQuote(draft, covered, BigInteger.ZERO, gasLimit, nativeBalance, sponsored = true)
+            } else {
+                TransferQuote(draft, nonce, gasPrice, gasLimit, nativeBalance)
+            }
             val needed = if (draft.token.isNative) draft.amount + q.fee else q.fee
             if (needed > nativeBalance) {
                 throw WalletException(
@@ -139,6 +147,57 @@ class TransferService(
         } catch (e: Exception) {
             throw WalletException(e.friendlyNetworkMessage())
         }
+    }
+
+    private class Facts(val nativeBalance: BigInteger, val gasPrice: BigInteger, val nonce: BigInteger, val gasLimit: BigInteger)
+
+    /**
+     * What the chain says about [draft]. Asked all at once: over the mixnet each answer
+     * takes a second or more, and none of these depends on another.
+     */
+    private suspend fun gather(draft: TransferDraft): Facts = coroutineScope {
+        val network = draft.network
+        val from = draft.wallet.address
+        val native = async { runCatching { rpc.getBalance(network, from) } }
+        val price = async { runCatching { rpc.gasPrice(network) } }
+        val nonce = async { runCatching { rpc.pendingNonce(network, from) } }
+        val holding = if (draft.token.isNative || draft.revoke != null) null else async {
+            runCatching { Abi.decodeUint(rpc.ethCall(network, draft.token.address!!, Abi.balanceOf(from))) }
+        }
+        val estimate = async {
+            runCatching {
+                if (draft.token.isNative) rpc.estimateGas(network, from, draft.recipient, draft.amount, null)
+                else rpc.estimateGas(network, from, draft.token.address!!, BigInteger.ZERO, draft.tokenCall())
+            }
+        }
+        // Read in this order, so a wallet that's short of the token hears that first.
+        val nativeBalance = native.await().getOrThrow()
+        val gasPrice = price.await().getOrThrow()
+        val nextNonce = nonce.await().getOrThrow()
+        if (holding != null && draft.amount > holding.await().getOrThrow()) {
+            throw WalletException("Not enough ${draft.token.symbol} in this wallet")
+        }
+        val gasLimit = if (draft.token.isNative) {
+            estimate.await().getOrDefault(BigInteger.valueOf(21_000)).max(BigInteger.valueOf(21_000))
+        } else {
+            estimate.await().getOrThrow().multiply(BigInteger.valueOf(12)).divide(BigInteger.TEN)
+        }
+        Facts(nativeBalance, gasPrice, nextNonce, gasLimit)
+    }
+
+    /** Gets a possible free transfer of [token] ready while the user fills in the rest. */
+    suspend fun prepare(wallet: WalletAccount, network: ChainNetwork, token: Token) {
+        if (mayBeCovered(network, token)) gas.prepare(wallet.address)
+    }
+
+    private suspend fun mayBeCovered(draft: TransferDraft): Boolean =
+        draft.revoke == null && mayBeCovered(draft.network, draft.token)
+
+    private suspend fun mayBeCovered(network: ChainNetwork, token: Token): Boolean {
+        val refused = refusedAt
+        return gas.covers(network, token) &&
+            (refused == null || System.currentTimeMillis() - refused > REFUSED_MS) &&
+            freeTransfers()
     }
 
     private val _agentSent = MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 8)
@@ -170,7 +229,8 @@ class TransferService(
                 key = null
 
                 _phase.value = SendPhase.Broadcasting(quote)
-                val broadcast = rpc.sendTransaction(draft.network, signed)
+                val broadcast =
+                    if (quote.sponsored) gas.send(draft.wallet.address, signed) else rpc.sendTransaction(draft.network, signed)
                 val hash = broadcast.hash
                 activity.add(
                     TxRecord(
@@ -190,6 +250,7 @@ class TransferService(
                         label = draft.revoke?.let { "Revoke ${draft.token.symbol} approval" },
                         origin = draft.revoke?.origin,
                         revokes = draft.revoke?.spender,
+                        sponsored = quote.sponsored,
                     ),
                 )
                 _phase.value = SendPhase.Pending(quote, hash, broadcast.confirmed)
@@ -204,6 +265,9 @@ class TransferService(
                     SendPhase.Failed(quote, final.error ?: "The transaction failed on chain", hash)
                 }
                 portfolio.refresh(draft.wallet.address, draft.network)
+            } catch (_: SponsorRefusedException) {
+                refusedAt = System.currentTimeMillis()
+                _phase.value = SendPhase.Failed(quote, NOT_COVERED_MESSAGE, null)
             } catch (e: RpcException) {
                 _phase.value = SendPhase.Failed(quote, rpcMessage(e.message), null)
             } catch (e: WalletException) {
@@ -220,6 +284,10 @@ class TransferService(
         _phase.value = null
         draft = null
         quote = null
+    }
+
+    private companion object {
+        const val REFUSED_MS = 10 * 60 * 1000L
     }
 
     private fun rpcMessage(raw: String?): String {

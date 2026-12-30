@@ -1,0 +1,11 @@
+{
+  "type": "https://eips.ethereum.org/EIPS/eip-8004#registration-v1",
+  "name": "Dawny",
+  "description": "The assistant inside Dawny, a self-custody wallet for BNB Chain. It answers questions about your wallet and prepares transfers. It can't sign or send anything: you approve every transfer yourself. Messages reach it through the Nym mixnet.",
+  "image": "https://dawnywallet.com/img/logo.svg",
+  "services": [
+    { "name": "web", "endpoint": "https://dawnywallet.com" },
+    { "name": "dawny", "endpoint": "https://agent.dawnywallet.com", "version": "1" }
+  ],
+  "active": true
+}

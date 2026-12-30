@@ -5,17 +5,26 @@
   "compatibility_date": "2025-11-01",
   // No request logs: the service keeps no record of who asked what.
   "observability": { "enabled": false },
+  // The workers.dev address stays on for app versions that already use it.
+  "workers_dev": true,
+  "routes": [{ "pattern": "agent.dawnywallet.com", "custom_domain": true }],
   "durable_objects": {
     "bindings": [{ "name": "QUOTA", "class_name": "Quota" }]
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
   "vars": {
+    // The agent's ID in BNB Chain's Identity Registry (see agent/).
+    "AGENT_ID": "426268",
     "MODEL": "claude-haiku-5-5",
     // Free messages per install per day (UTC), and for everyone together.
     "DAILY_MESSAGES": "30",
     "GLOBAL_DAILY_MESSAGES": "20000",
     // Work an install does once to get a token: about a second on a phone.
-    "POW_BITS": "20"
+    "POW_BITS": "20",
+    // Transfers whose network fee Dawny pays: chain id -> NodeReal policy and tokens.
+    "GAS_POLICIES": "{\"56\":{\"policy\":\"e65668ea-638d-4c63-85bf-26bb0bec2cd5\",\"tokens\":[\"0x55d398326f99059fF775485246999027B3197955\"]}}",
+    "GAS_DAILY_PER_WALLET": "5",
+    "GAS_DAILY_TOTAL": "200"
   }
-  // Secrets, set with `wrangler secret put`: ANTHROPIC_API_KEY, TOKEN_SECRET
+  // Secrets, set with `wrangler secret put`: ANTHROPIC_API_KEY, TOKEN_SECRET, NODEREAL_KEY
 }

@@ -1,22 +1,11 @@
 package app.dawny.wallet.ui.screens.agent
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import app.dawny.wallet.ui.components.BotMood
-import app.dawny.wallet.ui.components.DawnyBot
-import app.dawny.wallet.ui.components.pressScale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,30 +13,37 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Forum
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -74,10 +72,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.dawny.wallet.AppContainer
 import app.dawny.wallet.core.agent.AddressRedactor
 import app.dawny.wallet.core.agent.AgentException
+import app.dawny.wallet.core.agent.AgentIdentity
 import app.dawny.wallet.core.agent.AgentRole
 import app.dawny.wallet.core.agent.AgentTransferRequest
 import app.dawny.wallet.core.agent.AgentTurn
 import app.dawny.wallet.core.agent.Chat
+import app.dawny.wallet.core.agent.IdentityState
 import app.dawny.wallet.core.agent.ReportReason
 import app.dawny.wallet.core.agent.SavedItem
 import app.dawny.wallet.core.agent.SavedTurn
@@ -86,9 +86,12 @@ import app.dawny.wallet.core.chain.Units
 import app.dawny.wallet.core.crypto.EthAddress
 import app.dawny.wallet.data.Token
 import app.dawny.wallet.data.WalletAccount
+import app.dawny.wallet.ui.components.BotMood
 import app.dawny.wallet.ui.components.ButtonKind
+import app.dawny.wallet.ui.components.DawnyBot
 import app.dawny.wallet.ui.components.DawnyButton
 import app.dawny.wallet.ui.components.DawnySheet
+import app.dawny.wallet.ui.components.DetailRow
 import app.dawny.wallet.ui.components.HSpace
 import app.dawny.wallet.ui.components.Hairline
 import app.dawny.wallet.ui.components.IconCircleButton
@@ -96,6 +99,7 @@ import app.dawny.wallet.ui.components.MiniIconButton
 import app.dawny.wallet.ui.components.ScreenPadding
 import app.dawny.wallet.ui.components.TokenLogo
 import app.dawny.wallet.ui.components.VSpace
+import app.dawny.wallet.ui.components.pressScale
 import app.dawny.wallet.ui.screens.main.MainActions
 import app.dawny.wallet.ui.screens.send.SendPrefill
 import app.dawny.wallet.ui.theme.Dawny
@@ -400,6 +404,14 @@ fun AgentTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwo
     val outOfCredits = credits?.left == 0
     val lastAssistant = vm.items.indexOfLast { it is ChatItem.Assistant }
 
+    val identity by container.agentIdentity.state.collectAsStateWithLifecycle()
+    val verified = identity == IdentityState.VERIFIED
+    var showRecord by remember { mutableStateOf(false) }
+    val openRecord: () -> Unit = { showRecord = true }
+
+    // Look the agent up while the user is still typing.
+    LaunchedEffect(Unit) { if (available) container.agentIdentity.check() }
+
     LaunchedEffect(vm.items.size, vm.busy) {
         val count = vm.items.size + if (vm.busy) 1 else 0
         if (count > 0) listState.animateScrollToItem(count - 1)
@@ -422,6 +434,17 @@ fun AgentTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwo
         )
     }
 
+    if (showRecord) {
+        RecordSheet(
+            identity = container.agentIdentity,
+            onDismiss = { showRecord = false },
+            onOpen = {
+                showRecord = false
+                container.browserRequest.value = it
+            },
+        )
+    }
+
     reporting?.let { index ->
         ReportSheet(
             onDismiss = { reporting = null },
@@ -438,6 +461,8 @@ fun AgentTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwo
             chatting = vm.items.isNotEmpty(),
             busy = vm.busy,
             available = available,
+            verified = verified,
+            onVerified = openRecord,
             onChats = { if (!vm.busy) showChats = true },
             onNew = { vm.newChat() },
         )
@@ -447,6 +472,8 @@ fun AgentTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwo
                     available = available,
                     limit = credits?.limit,
                     left = credits?.left,
+                    verified = verified,
+                    onVerified = openRecord,
                     onSuggestion = { suggestion ->
                         if (suggestion.endsWith(" ")) input = suggestion else vm.send(suggestion, wallet, network)
                     },
@@ -511,7 +538,15 @@ fun AgentTab(container: AppContainer, wallet: WalletAccount, network: ChainNetwo
 
 /** While chatting, the robot sits in the header and shows what it's doing. */
 @Composable
-private fun AgentHeader(chatting: Boolean, busy: Boolean, available: Boolean, onChats: () -> Unit, onNew: () -> Unit) {
+private fun AgentHeader(
+    chatting: Boolean,
+    busy: Boolean,
+    available: Boolean,
+    verified: Boolean,
+    onVerified: () -> Unit,
+    onChats: () -> Unit,
+    onNew: () -> Unit,
+) {
     val c = Dawny.colors
     Row(
         Modifier
@@ -525,15 +560,19 @@ private fun AgentHeader(chatting: Boolean, busy: Boolean, available: Boolean, on
             HSpace(10.dp)
             Column(Modifier.weight(1f)) {
                 Text("Dawny", style = Dawny.type.titleSmall, color = c.textPrimary)
-                Text(
-                    when {
-                        busy -> "Thinking…"
-                        !available -> "Offline"
-                        else -> "Your wallet sidekick"
-                    },
-                    style = Dawny.type.caption,
-                    color = if (busy) c.brand else c.textTertiary,
-                )
+                if (verified && !busy) {
+                    VerifiedLabel(onVerified)
+                } else {
+                    Text(
+                        when {
+                            busy -> "Thinking…"
+                            !available -> "Offline"
+                            else -> "Your wallet sidekick"
+                        },
+                        style = Dawny.type.caption,
+                        color = if (busy) c.brand else c.textTertiary,
+                    )
+                }
             }
         } else {
             Box(Modifier.weight(1f))
@@ -548,7 +587,14 @@ private fun AgentHeader(chatting: Boolean, busy: Boolean, available: Boolean, on
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EmptyAgent(available: Boolean, limit: Int?, left: Int?, onSuggestion: (String) -> Unit) {
+private fun EmptyAgent(
+    available: Boolean,
+    limit: Int?,
+    left: Int?,
+    verified: Boolean,
+    onVerified: () -> Unit,
+    onSuggestion: (String) -> Unit,
+) {
     val c = Dawny.colors
     Column(
         Modifier
@@ -598,8 +644,54 @@ private fun EmptyAgent(available: Boolean, limit: Int?, left: Int?, onSuggestion
                 style = Dawny.type.caption,
                 color = c.textTertiary,
             )
+            if (verified) {
+                VSpace(4.dp)
+                VerifiedLabel(onVerified)
+            }
         }
         VSpace(40.dp)
+    }
+}
+
+/** What the agent's record on BNB Chain says, as the app read it. */
+@Composable
+private fun RecordSheet(identity: AgentIdentity, onDismiss: () -> Unit, onOpen: (String) -> Unit) {
+    DawnySheet(onDismiss = onDismiss, title = "Verified on BNB Chain") {
+        Column(Modifier.padding(horizontal = ScreenPadding)) {
+            Text(
+                "Dawny's agent is listed in BNB Chain's public agent registry. The app read this record through " +
+                    "the mixnet, and it names the service your messages go to.",
+                style = Dawny.type.bodySmall,
+                color = Dawny.colors.textSecondary,
+            )
+            VSpace(12.dp)
+            DetailRow("Agent ID", identity.agentId?.toString().orEmpty())
+            DetailRow("Service", identity.serviceUrl.removePrefix("https://"))
+            DetailRow("Network", ChainNetwork.BSC.displayName)
+            DetailRow("Registry", EthAddress.short(AgentIdentity.REGISTRY), mono = true)
+            identity.pageUrl?.let { url ->
+                VSpace(16.dp)
+                DawnyButton("View on bscscan.com", onClick = { onOpen(url) }, kind = ButtonKind.Secondary)
+            }
+            VSpace(12.dp)
+        }
+    }
+}
+
+/** Shown once the agent's record on BNB Chain matches; opens that record. */
+@Composable
+private fun VerifiedLabel(onClick: () -> Unit) {
+    val c = Dawny.colors
+    Row(
+        Modifier
+            .clip(CircleShape)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "See the record", onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Verified, contentDescription = null, tint = c.brand, modifier = Modifier.size(14.dp))
+        HSpace(5.dp)
+        Text("Verified on BNB Chain", style = Dawny.type.caption, color = c.textSecondary)
     }
 }
 

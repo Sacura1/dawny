@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Send
@@ -301,6 +302,7 @@ private fun Purpose.icon(): ImageVector = when (this) {
     Purpose.CHART -> Icons.Rounded.ShowChart
     Purpose.LOGOS -> Icons.Rounded.Image
     Purpose.AGENT -> Icons.Rounded.AutoAwesome
+    Purpose.GAS -> Icons.Rounded.LocalGasStation
     Purpose.LEAK_TEST -> Icons.Rounded.Science
     Purpose.SPEED_TEST -> Icons.Rounded.Speed
     Purpose.DAPP -> Icons.Rounded.Language

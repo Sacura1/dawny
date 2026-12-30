@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Policy
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.LocalGasStation
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.Shield
@@ -86,6 +87,7 @@ fun SettingsScreen(
     val scope = rememberCoroutineScope()
     val themeMode by container.settings.themeMode.collectAsStateWithLifecycle(initialValue = ThemeMode.DARK)
     val biometricEnabled by container.settings.biometricEnabled.collectAsStateWithLifecycle(initialValue = false)
+    val freeTransfers by container.settings.freeTransfers.collectAsStateWithLifecycle(initialValue = true)
     val agentCredits by container.agent.credits.collectAsStateWithLifecycle()
     val chatCount = container.chats.chats.collectAsStateWithLifecycle().value.size
     val wallets by container.wallets.wallets.collectAsStateWithLifecycle()
@@ -197,6 +199,19 @@ fun SettingsScreen(
                     subtitle = "Auto-locks after 1 minute in the background",
                     onClick = { container.session.lock() },
                 )
+            }
+            VSpace(28.dp)
+            SettingsSection("Transfers") {
+                SettingsRow(
+                    icon = Icons.Rounded.LocalGasStation,
+                    title = "Free transfers",
+                    subtitle = "Dawny pays the network fee when it can. The blockchain shows that Dawny paid",
+                ) {
+                    DawnySwitch(
+                        checked = freeTransfers,
+                        onCheckedChange = { scope.launch { container.settings.setFreeTransfers(it) } },
+                    )
+                }
             }
             VSpace(28.dp)
             SettingsSection("AI agent") {

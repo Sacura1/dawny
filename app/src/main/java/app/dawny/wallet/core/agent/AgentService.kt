@@ -7,22 +7,18 @@ import app.dawny.wallet.core.net.NetworkClient
 import app.dawny.wallet.core.net.Purpose
 import java.io.IOException
 import java.security.MessageDigest
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -88,8 +84,8 @@ class AgentService(
     private val net: NetworkClient,
     private val wallet: WalletService,
     private val baseUrl: String = BuildConfig.AGENT_URL,
+    private val identity: AgentIdentity? = null,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
     private val tokenLock = Mutex()
     private val _credits = MutableStateFlow<AgentCredits?>(null)
 
@@ -101,6 +97,9 @@ class AgentService(
 
     suspend fun reply(context: String, history: List<AgentTurn>): AgentReply {
         if (!available) throw AgentException("The agent isn't available in this build.")
+        if (identity?.check() == IdentityState.MISMATCH) {
+            throw AgentException("Dawny's record on BNB Chain doesn't match this service, so your message wasn't sent. Check for an app update.")
+        }
         val body = buildJsonObject {
             put("context", context)
             putJsonArray("messages") {
@@ -114,7 +113,7 @@ class AgentService(
         }.toString()
 
         val response = authorized { token -> post("/v1/chat", body, token) }
-        val answer = parse(response)
+        val answer = response.json()
         answer.credits()?.let { _credits.value = it }
         when {
             response.isSuccessful -> Unit
@@ -146,7 +145,7 @@ class AgentService(
         }.toString()
         val response = authorized { token -> post("/v1/reports", body, token) }
         if (!response.isSuccessful) {
-            throw AgentException(parse(response).errorMessage() ?: "Couldn't send the report (HTTP ${response.code}).")
+            throw AgentException(response.json().errorMessage() ?: "Couldn't send the report (HTTP ${response.code}).")
         }
     }
 
@@ -157,7 +156,7 @@ class AgentService(
             val response = authorized { token ->
                 net.get("$baseUrl/v1/credits", Purpose.AGENT, mapOf("Authorization" to "Bearer $token"))
             }
-            if (response.isSuccessful) parse(response).credits()?.let { _credits.value = it }
+            if (response.isSuccessful) response.json().credits()?.let { _credits.value = it }
         }
     }
 
@@ -194,38 +193,13 @@ class AgentService(
         wallet.apiKey(TOKEN_KEY) ?: mint().also { wallet.setApiKey(TOKEN_KEY, it) }
     }
 
-    /** Earns an anonymous token: solve the service's puzzle, trade the answer for a token. */
-    private suspend fun mint(): String {
-        val challenge = try {
-            net.get("$baseUrl/v1/challenge", Purpose.AGENT)
-        } catch (_: IOException) {
-            throw unreachable()
-        }
-        val puzzle = parse(challenge)
-        if (!challenge.isSuccessful) throw AgentException(puzzle.errorMessage() ?: "Couldn't set up the agent.")
-        val text = puzzle["challenge"]?.jsonPrimitive?.contentOrNull ?: throw AgentException("Couldn't set up the agent.")
-        val bits = puzzle["bits"]?.jsonPrimitive?.intOrNull ?: throw AgentException("Couldn't set up the agent.")
-        val nonce = withContext(Dispatchers.Default) { ProofOfWork.solve(text, bits) }
-
-        val request = buildJsonObject {
-            put("challenge", text)
-            put("nonce", nonce)
-        }.toString()
-        val issued = try {
-            net.postJson("$baseUrl/v1/token", request, Purpose.AGENT)
-        } catch (_: IOException) {
-            throw unreachable()
-        }
-        val answer = parse(issued)
-        if (!issued.isSuccessful) throw AgentException(answer.errorMessage() ?: "Couldn't set up the agent.")
-        return answer["token"]?.jsonPrimitive?.contentOrNull ?: throw AgentException("Couldn't set up the agent.")
+    private suspend fun mint(): String = try {
+        mintToken(net, baseUrl, Purpose.AGENT)
+    } catch (_: IOException) {
+        throw unreachable()
+    } catch (e: TokenRefusedException) {
+        throw AgentException(e.message ?: "Couldn't set up the agent.")
     }
-
-    private fun parse(response: HttpResponse): JsonObject =
-        runCatching { json.parseToJsonElement(response.text()).jsonObject }.getOrElse { JsonObject(emptyMap()) }
-
-    private fun JsonObject.errorMessage(): String? =
-        (this["error"] as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
 
     private fun JsonObject.credits(): AgentCredits? {
         val c = this["credits"] as? JsonObject ?: return null

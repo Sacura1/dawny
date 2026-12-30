@@ -21,8 +21,12 @@ import app.dawny.wallet.core.vault.PinGuard
 import app.dawny.wallet.core.vault.Vault
 import app.dawny.wallet.data.SettingsRepository
 import app.dawny.wallet.data.WalletRepository
+import app.dawny.wallet.core.SponsoredGas
+import app.dawny.wallet.core.TokenStore
 import app.dawny.wallet.core.TransferService
+import app.dawny.wallet.core.agent.AgentIdentity
 import app.dawny.wallet.core.agent.AgentService
+import app.dawny.wallet.core.chain.ChainNetwork
 import app.dawny.wallet.core.chain.JsonRpcClient
 import app.dawny.wallet.core.net.NetworkClient
 import app.dawny.wallet.core.net.TrafficLedger
@@ -36,6 +40,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class DawnyApp : Application() {
@@ -106,8 +111,17 @@ class AppContainer(context: Context) {
             amount.trim().toBigDecimalOrNull()?.let { symbol.trim().uppercase() to it }
         }.toMap()
     }
-    val transfers = TransferService(rpc, walletService, activity, portfolio, scope)
-    val agent = AgentService(net, walletService)
+    private val sponsoredGas = SponsoredGas(
+        net,
+        object : TokenStore {
+            override suspend fun read(name: String) = walletService.apiKey(name)
+            override suspend fun write(name: String, value: String?) = walletService.setApiKey(name, value)
+        },
+        scope,
+    )
+    val transfers = TransferService(rpc, walletService, activity, portfolio, scope, sponsoredGas) { settings.freeTransfers.first() }
+    val agentIdentity = AgentIdentity { contract, data -> rpc.ethCall(ChainNetwork.BSC, contract, data) }
+    val agent = AgentService(net, walletService, identity = agentIdentity)
     val chats = app.dawny.wallet.core.agent.ChatStore(File(dir, "agent_chats.json"))
     val dapps by lazy { app.dawny.wallet.core.dapp.DappBridge(this) }
 

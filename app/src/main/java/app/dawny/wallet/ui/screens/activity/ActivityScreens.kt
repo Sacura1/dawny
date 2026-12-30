@@ -298,7 +298,10 @@ fun TxDetailScreen(container: AppContainer, hash: String, onBack: () -> Unit, on
                 }
                 DetailRow("Network", network?.displayName ?: "Chain ${record.chainId}")
                 Hairline()
-                DetailRow("Network fee", "${Units.amount(record.fee, 18)} ${network?.symbol ?: "BNB"}")
+                DetailRow(
+                    "Network fee",
+                    if (record.sponsored) "Free, paid by Dawny" else "${Units.amount(record.fee, 18)} ${network?.symbol ?: "BNB"}",
+                )
                 Hairline()
                 DetailRow("Nonce", record.nonce.toString())
                 record.blockNumber?.let {

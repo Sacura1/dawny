@@ -62,6 +62,8 @@ data class TxRecord(
     val origin: String? = null,
     /** The contract whose approval this transaction takes back, if that's what it does. */
     val revokes: String? = null,
+    /** Dawny paid the network fee. */
+    val sponsored: Boolean = false,
 ) {
     val detected: Boolean get() = kind == TxKind.DETECTED
 

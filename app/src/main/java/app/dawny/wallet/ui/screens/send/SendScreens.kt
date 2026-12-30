@@ -153,6 +153,7 @@ fun SendScreen(
     LaunchedEffect(Unit) { if (!portfolio.loaded) container.portfolio.refresh(wallet.address, network) }
 
     val token = tokens.firstOrNull { it.key == tokenKey } ?: tokens.first()
+    LaunchedEffect(wallet.address, token.key) { container.transfers.prepare(wallet, network, token) }
     val holding = portfolio.holding(token.key)
     val balance = holding?.raw
     val amount = Units.parse(amountText, token.decimals)
@@ -489,12 +490,16 @@ fun ReviewScreen(container: AppContainer, onBack: () -> Unit, onConfirm: () -> U
                 Hairline()
                 DetailRow("Network", network.displayName)
                 Hairline()
-                DetailRow(
-                    "Network fee",
-                    "${Units.amount(feeDec)} ${network.symbol}" + (nativePrice?.let { "  ·  ${Units.usd(feeDec.multiply(it.usd))}" } ?: ""),
-                )
-                Hairline()
-                DetailRow("Gas price", Units.gwei(quote.gasPrice))
+                if (quote.sponsored) {
+                    DetailRow("Network fee", "Free, paid by Dawny")
+                } else {
+                    DetailRow(
+                        "Network fee",
+                        "${Units.amount(feeDec)} ${network.symbol}" + (nativePrice?.let { "  ·  ${Units.usd(feeDec.multiply(it.usd))}" } ?: ""),
+                    )
+                    Hairline()
+                    DetailRow("Gas price", Units.gwei(quote.gasPrice))
+                }
                 if (draft.token.isNative) {
                     Hairline()
                     DetailRow("Total", "${Units.amount(amountDec + feeDec)} ${network.symbol}")

@@ -133,6 +133,26 @@ export class Quota extends DurableObject {
     this.bump("g", day, -1);
   }
 
+  /** Whether [tokenId] and everyone together are both still under today's limits for [kind]. */
+  hasRoom(kind: string, tokenId: string, day: string, perToken: number, overall: number): boolean {
+    return this.count(`${kind}:${tokenId}`, day) < perToken && this.count(kind, day) < overall;
+  }
+
+  /** Counts one use of [kind], or returns false when there's no room left today. */
+  take(kind: string, tokenId: string, day: string, perToken: number, overall: number): boolean {
+    this.prune(day);
+    if (!this.hasRoom(kind, tokenId, day, perToken, overall)) return false;
+    this.bump(`${kind}:${tokenId}`, day, 1);
+    this.bump(kind, day, 1);
+    return true;
+  }
+
+  /** Returns a use that didn't happen. */
+  giveBack(kind: string, tokenId: string, day: string): void {
+    this.bump(`${kind}:${tokenId}`, day, -1);
+    this.bump(kind, day, -1);
+  }
+
   private count(key: string, day: string): number {
     const row = this.sql.exec("SELECT n FROM usage WHERE k = ? AND day = ?", key, day).toArray()[0];
     return row ? Number(row.n) : 0;

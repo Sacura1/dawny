@@ -32,6 +32,7 @@ class SettingsRepository(context: Context) {
         val pinLockedUntil = longPreferencesKey("pin_locked_until")
         val networkId = longPreferencesKey("network_chain_id")
         val hideBalances = booleanPreferencesKey("hide_balances")
+        val freeTransfers = booleanPreferencesKey("free_transfers")
         val backupPending = stringSetPreferencesKey("backup_pending")
     }
 
@@ -57,6 +58,13 @@ class SettingsRepository(context: Context) {
 
     suspend fun setHideBalances(hide: Boolean) {
         store.edit { it[Keys.hideBalances] = hide }
+    }
+
+    /** Whether Dawny may pay the network fee for transfers it covers. */
+    val freeTransfers: Flow<Boolean> = store.data.map { it[Keys.freeTransfers] ?: true }
+
+    suspend fun setFreeTransfers(on: Boolean) {
+        store.edit { it[Keys.freeTransfers] = on }
     }
 
     val themeMode: Flow<ThemeMode> = store.data.map { prefs ->

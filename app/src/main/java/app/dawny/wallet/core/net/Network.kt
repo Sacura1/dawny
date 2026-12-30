@@ -28,6 +28,7 @@ enum class Purpose(val label: String) {
     CHART("Price chart"),
     LOGOS("Token logos"),
     AGENT("AI agent"),
+    GAS("Sponsored gas"),
     LEAK_TEST("Leak test"),
     SPEED_TEST("Speed comparison"),
     DAPP("dApp browser");

@@ -49,6 +49,18 @@ object Abi {
         return BigInteger(body.take(64), 16)
     }
 
+    /** A `string` return value of any length up to [maxBytes], or null if it isn't one. */
+    fun decodeText(hex: String, maxBytes: Int = 16_384): String? = runCatching {
+        val body = hex.removePrefix("0x")
+        val offset = size(body.substring(0, 64)) * 2
+        val length = size(body.substring(offset, offset + 64))
+        require(length in 1..maxBytes)
+        Hex.decode(body.substring(offset + 64, offset + 64 + length * 2)).decodeToString()
+    }.getOrNull()
+
+    /** A length or position. BigInteger.intValueExact would do, but needs Android 12. */
+    private fun size(word: String): Int = BigInteger(word, 16).also { require(it.bitLength() < 24) }.toInt()
+
     /** Decodes a `string` return value, falling back to `bytes32` for older tokens. */
     fun decodeString(hex: String): String? {
         val body = hex.removePrefix("0x")

@@ -6,16 +6,20 @@
  * token that the app earns once by doing a small proof of work. The app reaches this
  * service through the Nym mixnet, so the only address seen here is a mixnet exit.
  *
- * Nothing is stored about what people ask. The only state is a per-token message count
- * for the current day.
+ * It also passes sponsored transfers to the service that pays their network fee (gas.ts).
+ *
+ * Nothing is stored about what people ask or send. The only state is per-token counts for
+ * the current day.
  */
 import Anthropic from "@anthropic-ai/sdk";
 import { Quota } from "./quota";
+import { GasEnv, isTransferCall, policyFor, readTransfer, sponsorship, submit } from "./gas";
+import { registration } from "./profile";
 import { hmac, verifyHmac, leadingZeroBits, randomId, sha256 } from "./crypto";
 
 export { Quota };
 
-export interface Env {
+export interface Env extends GasEnv {
   ANTHROPIC_API_KEY: string;
   TOKEN_SECRET: string;
   QUOTA: DurableObjectNamespace<Quota>;
@@ -23,6 +27,8 @@ export interface Env {
   DAILY_MESSAGES?: string;
   GLOBAL_DAILY_MESSAGES?: string;
   POW_BITS?: string;
+  /** The agent's ID in BNB Chain's Identity Registry, once it has one. */
+  AGENT_ID?: string;
   /** Lets the operator read privacy requests and reported replies. Optional. */
   ADMIN_TOKEN?: string;
 }
@@ -76,10 +82,16 @@ export default {
       if (url.pathname === "/v1/requests" && request.method === "POST") return cors(await addRequest(request, env));
       if (url.pathname === "/v1/requests" && request.method === "GET") return await listRequests(request, env);
       if (url.pathname.startsWith("/v1/requests/") && request.method === "DELETE") return await removeRequest(request, env, url);
+      if (request.method === "GET" && url.pathname === "/.well-known/agent-registration.json") {
+        const profile = registration(env.AGENT_ID);
+        return profile ? cors(json(profile)) : error(404, "not_found", "Not registered yet");
+      }
       if (request.method === "GET" && url.pathname === "/v1/challenge") return await challenge(env);
       if (request.method === "POST" && url.pathname === "/v1/token") return await issueToken(request, env);
       if (request.method === "GET" && url.pathname === "/v1/credits") return await credits(request, env);
       if (request.method === "POST" && url.pathname === "/v1/chat") return await chat(request, env);
+      if (request.method === "POST" && url.pathname === "/v1/gas/quote") return await gasQuote(request, env);
+      if (request.method === "POST" && url.pathname === "/v1/gas/send") return await gasSend(request, env);
       if (request.method === "POST" && url.pathname === "/v1/reports") return await addReport(request, env);
       if (request.method === "GET" && url.pathname === "/v1/reports") return await listReports(request, env);
       if (url.pathname.startsWith("/v1/reports/") && request.method === "DELETE") return await removeReport(request, env, url);
@@ -366,6 +378,57 @@ function transferFrom(input: unknown): { token: string; amount: string; recipien
 }
 
 // ---------------------------------------------------------------------------------------
+// Sponsored gas
+
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+/** Looking costs nothing from the deposit, so it gets more room than sending. */
+const QUOTES_PER_TRANSFER = 10;
+
+/** Would Dawny pay the fee for this transfer? The app asks before showing the review screen. */
+async function gasQuote(request: Request, env: Env): Promise<Response> {
+  const tokenId = await authenticate(request, env);
+  const { chainId, from, token, data, gas } = await readJson(request);
+  if (
+    typeof chainId !== "number" ||
+    typeof from !== "string" || !ADDRESS.test(from) ||
+    typeof token !== "string" || !ADDRESS.test(token) ||
+    typeof data !== "string" || !isTransferCall(data) ||
+    typeof gas !== "string" || !/^0x[0-9a-f]{1,8}$/i.test(gas)
+  ) {
+    throw new HttpError(400, "bad_request", "That isn't a token transfer");
+  }
+  const no = () => json({ sponsored: false });
+  const policy = policyFor(env, chainId, token);
+  if (!policy) return no();
+  const store = quota(env);
+  const day = today();
+  const perWallet = gasPerWallet(env);
+  if (!(await store.take("gq", tokenId, day, perWallet * QUOTES_PER_TRANSFER, gasTotal(env) * QUOTES_PER_TRANSFER))) return no();
+  if (!(await store.hasRoom("gs", tokenId, day, perWallet, gasTotal(env)))) return no();
+  const offer = await sponsorship(env, policy, { chainId, from, token, data, gas: BigInt(gas) });
+  return offer ? json({ sponsored: true, nonce: offer.nonce }) : no();
+}
+
+/** Passes on a transfer signed with a gas price of zero. */
+async function gasSend(request: Request, env: Env): Promise<Response> {
+  const tokenId = await authenticate(request, env);
+  const { raw } = await readJson(request);
+  const transfer = typeof raw === "string" ? readTransfer(raw) : null;
+  const policy = transfer && policyFor(env, transfer.chainId, transfer.token);
+  if (!transfer || !policy) throw new HttpError(422, "not_sponsored", "This transfer isn't covered");
+  const store = quota(env);
+  const day = today();
+  if (!(await store.take("gs", tokenId, day, gasPerWallet(env), gasTotal(env)))) {
+    throw new HttpError(422, "not_sponsored", "Today's covered transfers are used up");
+  }
+  const outcome = await submit(env, policy, transfer.chainId, raw as string);
+  if (outcome.kind === "sent") return json({ sent: true });
+  if (outcome.kind === "unknown") throw new HttpError(504, "unknown", "The sponsor didn't answer clearly");
+  await store.giveBack("gs", tokenId, day);
+  throw new HttpError(422, "refused", outcome.message || "The sponsor didn't take this transfer");
+}
+
+// ---------------------------------------------------------------------------------------
 // Helpers
 
 function quota(env: Env) {
@@ -375,6 +438,8 @@ function quota(env: Env) {
 
 const dailyMessages = (env: Env) => positive(env.DAILY_MESSAGES, 30);
 const globalMessages = (env: Env) => positive(env.GLOBAL_DAILY_MESSAGES, 20_000);
+const gasPerWallet = (env: Env) => positive(env.GAS_DAILY_PER_WALLET, 5);
+const gasTotal = (env: Env) => positive(env.GAS_DAILY_TOTAL, 200);
 const powBits = (env: Env) => Math.min(28, positive(env.POW_BITS, 20));
 
 function positive(value: string | undefined, fallback: number): number {

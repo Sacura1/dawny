@@ -228,6 +228,7 @@ class WalletService(
             }
         }
         wallets.remove(id)
+        runCatching { setApiKey(SponsoredGas.tokenName(target.address), null) }
         val remaining = wallets.wallets.value
         settings.setSelectedWalletId(remaining.first().id)
     }

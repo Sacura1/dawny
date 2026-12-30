@@ -32,6 +32,9 @@ android {
         }
         val agentUrl = (findProperty("dawny.agentUrl") as String?) ?: localProps.getProperty("dawny.agentUrl") ?: ""
         buildConfigField("String", "AGENT_URL", "\"${agentUrl.trimEnd('/')}\"")
+        // Its ID in BNB Chain's Identity Registry; without one the app skips that check.
+        val agentId = (findProperty("dawny.agentId") as String?) ?: localProps.getProperty("dawny.agentId") ?: ""
+        buildConfigField("String", "AGENT_ID", "\"${agentId.trim()}\"")
     }
 
     // Release signing reads keystore.properties (kept out of version control):
