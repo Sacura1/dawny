@@ -14,7 +14,7 @@ What Dawny sends, which way it goes, and how to check it yourself. The measureme
 | Heavy websites | Galaxy S9, Android 10 | 25 December 2026 | |
 | Google's scam-site check | Android 14 emulator | 26 December 2026 | [`9d50778`](https://github.com/Sacura1/dawny/commit/9d50778) |
 
-The code is linked where the exact commit was recorded. Free transfers and the agent check reach Google Play with the next version. The leak test and speed results are also in [`leak-and-speed.json`](evidence/leak-and-speed.json), as the app exported them, without the phone's address.
+The code is linked where the exact commit was recorded. The leak test and speed results are also in [`leak-and-speed.json`](evidence/leak-and-speed.json), as the app exported them, without the phone's address.
 
 You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon. It comes as text or as JSON.
 

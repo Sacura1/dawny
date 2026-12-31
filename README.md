@@ -88,8 +88,6 @@ Dawny is made for BNB Chain only, so nothing is adapted from another network.
 - **Free USDT transfers.** On BNB Smart Chain, Dawny can pay the network fee, so a wallet holding only USDT can still send it.
 - **An agent with a public identity.** Dawny's agent is number 426268 in BNB Chain's agent registry (ERC-8004).
 
-Free transfers and the agent's identity check arrive on Google Play with the next version.
-
 ### Free USDT transfers
 
 A transfer normally needs BNB for the fee, even when you only hold USDT. Dawny covers it through NodeReal's MegaFuel, up to 5 transfers a day for each wallet while the day's budget lasts. Otherwise you pay the usual fee, and the review screen shows which one it is before you approve.
