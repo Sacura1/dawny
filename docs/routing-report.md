@@ -1,20 +1,20 @@
 # Routing report
 
-What Dawny sends, which way it goes, and how to check it yourself. The measurements are from a Samsung Galaxy S9 (Android 10) on Wi-Fi, running a test build of version 0.2.8 on 30 December 2026, unless a section says otherwise.
+What Dawny sends, which way it goes, and how to check it yourself. The measurements are from a Samsung Galaxy S9 (Android 10) on Wi-Fi, on 30 December 2026, unless a section says otherwise.
 
-| Result | Device | Build |
-|---|---|---|
-| Leak test, wallet routes, speed, approval | Galaxy S9, Android 10 | Test build of 0.2.8, [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
-| Transactions | Galaxy S9, Android 10 | Test builds of 0.2.7 |
-| Free transfers, agent record | Galaxy S9, Android 10 | Test build made after 0.2.8 |
-| Web page attempts 1 and 2 | Galaxy S9, Android 10 | Test build of 0.2.8, [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
-| Heavy websites | Galaxy S9, Android 10 | Test builds of 0.2.7 |
-| Web page attempt 3 | Android 14 emulator | Test build, see the notes there |
-| Packet recordings | Android 14 emulator | Test build of 0.2.7 |
-| Google's scam-site check | Android 14 emulator | Test build, [`9d50778`](https://github.com/Sacura1/dawny/commit/9d50778) |
-| Stress test (attempt 4) | The code, on a computer | [`9a65ca5`](https://github.com/Sacura1/dawny/commit/9a65ca5) |
+| Result | Device | Date | Code |
+|---|---|---|---|
+| Leak test, wallet routes, speed, approval | Galaxy S9, Android 10 | 30 December 2026 | [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
+| Free transfers, agent record | Galaxy S9, Android 10 | 30 December 2026 | |
+| Transactions | Galaxy S9, Android 10 | 25 December 2026 | |
+| Web page attempts 1 and 2 | Galaxy S9, Android 10 | 30 December 2026 | [`414e879`](https://github.com/Sacura1/dawny/commit/414e879) |
+| Web page attempt 3 | Android 14 emulator | 23 December 2026 | |
+| Stress test (attempt 4) | The code, on a computer | 30 December 2026 | [`83eae48`](https://github.com/Sacura1/dawny/commit/83eae48) |
+| Packet recordings | Android 14 emulator | 25 December 2026 | |
+| Heavy websites | Galaxy S9, Android 10 | 25 December 2026 | |
+| Google's scam-site check | Android 14 emulator | 26 December 2026 | [`9d50778`](https://github.com/Sacura1/dawny/commit/9d50778) |
 
-The commit is shown where it was recorded. The leak test and speed results are also in [`leak-and-speed.json`](evidence/leak-and-speed.json), as the app exported them, without the phone's address.
+The code is linked where the exact commit was recorded. Free transfers and the agent check reach Google Play with the next version. The leak test and speed results are also in [`leak-and-speed.json`](evidence/leak-and-speed.json), as the app exported them, without the phone's address.
 
 You can make your own: open the **Privacy** tab, run the leak test and the speed comparison, then tap the share icon. It comes as text or as JSON.
 
@@ -92,8 +92,6 @@ The leak test checks these on your phone. All 9 checks passed on both wallets.
 - **4** is a stress test of the code, not of a phone. The route, the wallet and the connection are read together, once per request, so a connection that drops halfway can't change where a request goes.
 - **5** is refused twice: by the app, and by the Nym core behind it.
 - **6** is the second recording below.
-
-Test 3 ran on a test build from just before 0.2.7.
 
 ## Recorded from outside the app
 
